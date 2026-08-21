@@ -16,7 +16,7 @@ def exportCsv(datas):
     with open('dados-captura.csv', 'a') as csvfile:
 
         if not file_exist:
-            csv.writer(csvfile, delimiter = ';').writerow(['MOMENTO DE CAPTURA', 'CPU', 'RAM', 'DISCO'])
+            csv.writer(csvfile, delimiter = ';').writerow(['USUARIO','MOMENTO DE CAPTURA', 'CPU', 'RAM', 'DISCO', 'MAC'])
             
 
         csv.writer(csvfile, delimiter=';').writerow(datas)
