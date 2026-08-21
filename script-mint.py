@@ -15,6 +15,8 @@ def startProcess():
     -------MINT: MONITORY AND INFRAESTRUCTURE TO X-RAY--------
     """)
 
+    user = ""
+
     cpuUsuage = psutil.cpu_percent(interval=1)
     print(f"""
     
@@ -34,7 +36,7 @@ def startProcess():
 
     captureTime = datetime.datetime.now()
 
-    rowResult = [cpuUsuage,ramInUse,freeRamPercent,mac,captureTime]
+    rowResult = [user,cpuUsuage,ramInUse,freeRamPercent,mac,captureTime]
 
     print(f"""
     Uso de RAM: {ramInUse}%
@@ -45,7 +47,7 @@ def startProcess():
     """)
 
     with open('./relatorio.csv', 'a') as csvfile:
-        csv.writer(csvfile).writerow(rowResult)
+        csv.writer(csvfile, delimiter=';').writerow(rowResult)
 
 for i in range(15):
     startProcess()
