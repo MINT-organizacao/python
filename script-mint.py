@@ -1,55 +1,66 @@
 import psutil
-
-from getmac import get_mac_address
-
-import datetime
-
-import csv
-
 import time
+import math
+import datetime
+from getmac import get_mac_address
+import csv
+import os
 
 
-def startProcess():
+# a = append
+def exportCsv(datas):
 
-    print("""
-    -------MINT: MONITORY AND INFRAESTRUCTURE TO X-RAY--------
-    """)
+    # conteudo é verificado em byte
+    file_exist = os.path.exists('dados-captura.csv') and os.path.getsize('dados-captura.csv') > 0
 
-    user = ""
+    with open('dados-captura.csv', 'a') as csvfile:
 
-    cpuUsuage = psutil.cpu_percent(interval=1)
-    print(f"""
-    
-    Média de uso de CPU nos ultímos 10 segundos: {cpuUsuage}%""")
+        if not file_exist:
+            csv.writer(csvfile, delimiter = ';').writerow(['MOMENTO DE CAPTURA', 'CPU', 'RAM', 'DISCO'])
+            
 
-    freeDisk = 100 - psutil.disk_usage(path="/").percent
-    print(f"""
-    Disco rígido disponível: {freeDisk}% de 256 GB""")
+        csv.writer(csvfile, delimiter=';').writerow(datas)
 
-    ramStats = psutil.virtual_memory()
+        
 
-    ramInUse = ramStats[2]
+def start_capture():
 
-    freeRamPercent = float((100 - ramInUse))
+    user = "Ancelmo"
 
+    # CPU USAGE
+    cpu_percent = psutil.cpu_percent(interval=2)
+
+    # RAM USAGE
+    mem_ram_usage = psutil.virtual_memory().percent
+    mem_ram_total = psutil.virtual_memory().total - psutil.swap_memory().total
+    memory_tract = mem_ram_total / (1024**3)
+
+    # DISK USAGE
+    mem_disk_usage = psutil.disk_usage('/').percent
+    mem_disk_total = psutil.disk_usage('/').total
+    mem_disk_total_tract = mem_disk_total / (1024**3)
+
+    now = datetime.datetime.now()
+    date_hour = now.strftime("%d/%m/%Y %H:%M")
+
+    # MAC
     mac = get_mac_address()
 
-    captureTime = datetime.datetime.now()
+    datas = [user, date_hour, cpu_percent, mem_ram_usage, mem_disk_usage, mac]
 
-    rowResult = [user,cpuUsuage,ramInUse,freeRamPercent,mac,captureTime]
+    exportCsv(datas)
+        
 
     print(f"""
-    Uso de RAM: {ramInUse}%
-    RAM disponível: {freeRamPercent:.1f}%
-    Endereço de MAC da Máquina: {mac}
-
-    Horário do monitoramento: {captureTime}
+    -------MINT: MONITORY AND INFRAESTRUCTURE TO X-RAY--------
+    USUÁRIO: {user}
+    MOMENTO DE CAPTURA: {date_hour}
+    CPU: {cpu_percent}%
+    RAM: {mem_ram_usage}% | {math.ceil(memory_tract)}gb
+    DISCO: {mem_disk_usage}% | {math.ceil(mem_disk_total_tract)}gb
+    MAC(ADDRESS): {mac}
     """)
 
-    with open('./relatorio.csv', 'a') as csvfile:
-        csv.writer(csvfile, delimiter=';').writerow(rowResult)
-
-for i in range(15):
-    startProcess()
+for i in range(10):
+    start_capture()
     time.sleep(10)
-
