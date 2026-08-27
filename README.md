@@ -60,6 +60,8 @@ python captura.py
 O script criará o arquivo `dados-captura.csv` no mesmo diretório. Para visualizar se os dados estão sendo inseridos corretamente pelo terminal, use:
 ```bash
 cat dados-captura.csv
+
+FINALIZAR O AMBIENTE VENV: deactivate
 ```
 
 **OBS: PARA QUALQUER OUTRA UTILIZAÇÃO DE BIBLIOTECA AFINS, SEGUE O MESMO CONCEITO.
