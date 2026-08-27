@@ -32,7 +32,7 @@ def start_capture():
 
     # RAM USAGE
     mem_ram_usage = psutil.virtual_memory().percent
-    mem_ram_total = psutil.virtual_memory().total - psutil.swap_memory().total
+    mem_ram_total = psutil.virtual_memory().total
     memory_tract = mem_ram_total / (1024**3)
 
     # DISK USAGE
@@ -52,10 +52,10 @@ def start_capture():
         
 
     print(f"""
-    -------MINT: MONITORY AND INFRAESTRUCTURE TO X-RAY--------
+    -------MINT: MONITORY AND INFRAESTRUCTURE TO CONSOLE--------
     USUÁRIO: {user}
     MOMENTO DE CAPTURA: {date_hour}
-    CPU: {cpu_percent}%
+    USO DE CPU EM (%): {cpu_percent}%
     RAM: {mem_ram_usage}% | {math.ceil(memory_tract)}gb
     DISCO: {mem_disk_usage}% | {math.ceil(mem_disk_total_tract)}gb
     MAC(ADDRESS): {mac}
@@ -63,4 +63,4 @@ def start_capture():
 
 for i in range(10):
     start_capture()
-    time.sleep(10)
+    time.sleep(5)
