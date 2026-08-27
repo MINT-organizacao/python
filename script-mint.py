@@ -6,8 +6,6 @@ from getmac import get_mac_address
 import csv
 import os
 
-
-# a = append
 def exportCsv(datas):
 
     # conteudo é verificado em byte
@@ -16,13 +14,11 @@ def exportCsv(datas):
     with open('dados-captura.csv', 'a') as csvfile:
 
         if not file_exist:
-            csv.writer(csvfile, delimiter = ';').writerow(['USUARIO','MOMENTO DE CAPTURA', 'CPU', 'RAM', 'DISCO', 'MAC'])
-            
-
-        csv.writer(csvfile, delimiter=';').writerow(datas)
-
         
-
+            csv.writer(csvfile, delimiter = ';').writerow(['USUARIO','MOMENTO DE CAPTURA', 'CPU', 'RAM', 'DISCO', 'MAC', 'UPTIME'])
+            
+        csv.writer(csvfile, delimiter=';').writerow(datas)
+        
 def start_capture():
 
     user = "Ancelmo"
@@ -30,7 +26,7 @@ def start_capture():
     # CPU USAGE
     cpu_percent = psutil.cpu_percent(interval=2)
 
-    # RAM USAGE
+    # RAM USAGE 
     mem_ram_usage = psutil.virtual_memory().percent
     mem_ram_total = psutil.virtual_memory().total
     memory_tract = mem_ram_total / (1024**3)
@@ -45,12 +41,17 @@ def start_capture():
 
     # MAC
     mac = get_mac_address()
+    
+    # UPTIME (Cálculo do tempo de atividade)
+    boot_time = psutil.boot_time() 
+    uptime_seconds = time.time() - boot_time 
+    uptime_formatado = str(datetime.timedelta(seconds=int(uptime_seconds))) 
 
-    datas = [user, date_hour, cpu_percent, mem_ram_usage, mem_disk_usage, mac]
+    # Adicionando o uptime na lista de dados que vai para o CSV
+    datas = [user, date_hour, cpu_percent, mem_ram_usage, mem_disk_usage, mac, uptime_formatado]
 
     exportCsv(datas)
         
-
     print(f"""
     -------MINT: MONITORY AND INFRAESTRUCTURE TO CONSOLE--------
     USUÁRIO: {user}
@@ -59,6 +60,7 @@ def start_capture():
     RAM: {mem_ram_usage}% | {math.ceil(memory_tract)}gb
     DISCO: {mem_disk_usage}% | {math.ceil(mem_disk_total_tract)}gb
     MAC(ADDRESS): {mac}
+    TEMPO LIGADO EM USO (UPTIME): {uptime_formatado}
     """)
 
 for i in range(10):
