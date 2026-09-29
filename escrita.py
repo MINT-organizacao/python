@@ -54,7 +54,7 @@ for x in range(5):
         'console': console,
         'horario': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
 
-        'cpu_usada_pct': psutil.cpu_percent(interval=1),
+        'cpu_usada_pct': psutil.cpu_percent(interval=5),
         'quantidade_nucleos': psutil.cpu_count(),
         'frequencia_cpu_ghz': round(psutil.cpu_freq().current / 1000, 1),
         'load_average': round(psutil.getloadavg()[0], 1),
@@ -97,7 +97,6 @@ for x in range(5):
         'uptime': uptime_formatado
     }
 
-    time.sleep(2)
     lista_dados.append(dados)
 
 
