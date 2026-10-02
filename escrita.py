@@ -1,8 +1,8 @@
 import pandas as pd # pip install pandas
 import psutil # pip install psutil
 import time
-from datetime import datetime, timedelta # pip install datetime
-from getmac import get_mac_address # pip install get-mac
+from datetime import datetime, timedelta  # pip install datetime
+from getmac import get_mac_address # pip install getmac
 import os
 
 
@@ -44,7 +44,7 @@ lista_dados = []
 # UPTIME (Cálculo do tempo de atividade)
 boot_time = psutil.boot_time() 
 
-for x in range(5):
+for x in range(20):
 
     uptime_seconds = time.time() - boot_time 
     uptime_formatado = str(timedelta(seconds=int(uptime_seconds))) 
@@ -62,7 +62,7 @@ for x in range(5):
 
         'memoria_total_gb': round(psutil.virtual_memory().total / (1024**3), 0),
         'memoria_usada_pct': psutil.virtual_memory().percent,
-        'memoria_disponivel_gb': round(psutil.virtual_memory().free / (1024**3), 1),
+        'memoria_disponivel_gb': round(psutil.virtual_memory().available / (1024**3), 1),
 
 
         'disco_total_gb': round(psutil.disk_usage("/").total / (1024**3), 0),
