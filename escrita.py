@@ -21,7 +21,6 @@ header = [
     'cpu_usada_pct', 
     'quantidade_nucleos', 
     'frequencia_cpu_ghz', 
-    'load_average', 
     'processos_cpu', 
     'memoria_total_gb', 
     'memoria_usada_pct', 
