@@ -1,22 +1,54 @@
 import pandas as pd # pip install pandas
 import psutil # pip install psutil
 import time
+import boto3  
+import mysql.connector
 from datetime import datetime, timedelta  # pip install datetime
 from getmac import get_mac_address # pip install getmac
 import os
+import io
+from dotenv import load_dotenv
 
+load_dotenv() 
 
-while True:
+NOME_BUCKET = os.getenv("NOME_BUCKET")
+
+def buscar_id_empresa(mac_address):
+    id_empresa = "Não Encontrado"
+
     try:
-        console = str(input("\nQual o console de Raio-X? "))
-        break
-    except ValueError:
-        print("Escreva o código do console corretamente")
+        conexao = mysql.connector.connect(
+            host=os.getenv("DB_HOST"),
+            user=os.getenv("DB_USER"),
+            password=os.getenv("DB_PASSWORD"),
+            database=os.getenv("DB_DATABASE"),
+        )
 
+        cursor = conexao.cursor()
+
+        query = "SELECT fk_empresa FROM equipamento WHERE LOWER(mac_address) = %s LIMIT 1"
+
+        cursor.execute(query, (mac_address.lower(),))
+
+        resultado = cursor.fetchone()
+
+        if resultado:
+            id_empresa = resultado[0]  
+
+    except mysql.connector.Error:
+        print(f"Erro ao conectar ou consultar o MySQL")
+        id_empresa = "Erro na Busca"
+
+    return id_empresa
+
+mac_atual = get_mac_address()
+
+id_empresa = buscar_id_empresa(mac_atual)
+
+hora = datetime.now().strftime('%d-%m-%y_%H-%M-%S')
 
 header = [
     'mac',
-    'console',
     'horario',
     'cpu_usada_pct', 
     'quantidade_nucleos', 
@@ -46,17 +78,14 @@ boot_time = psutil.boot_time()
 for x in range(20):
 
     uptime_seconds = time.time() - boot_time 
-    uptime_formatado = str(timedelta(seconds=int(uptime_seconds))) 
+    # uptime_formatado = str(timedelta(seconds=int(uptime_seconds))) 
 
     dados = {
         'mac': get_mac_address(),
-        'console': console,
-        'horario': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-
-        'cpu_usada_pct': psutil.cpu_percent(interval=5),
+        'horario': datetime.now(),
+        'cpu_usada_pct': psutil.cpu_percent(interval=3),
         'quantidade_nucleos': psutil.cpu_count(),
         'frequencia_cpu_ghz': round(psutil.cpu_freq().current / 1000, 1),
-        'load_average': round(psutil.getloadavg()[0], 1),
         'processos_cpu': len(psutil.pids()),
 
         'memoria_total_gb': round(psutil.virtual_memory().total / (1024**3), 0),
@@ -93,7 +122,7 @@ for x in range(20):
             nowrap=True
         ).dropout,
 
-        'uptime': uptime_formatado
+        'uptime': uptime_seconds
     }
 
     lista_dados.append(dados)
@@ -101,23 +130,67 @@ for x in range(20):
 
 dados = pd.DataFrame(lista_dados, columns=header)
 
-if os.path.exists(f'./csv/{console}.csv'):
+# if os.path.exists(f'./csv/{id_empresa}-{mac_atual}-{hora}.csv'):
 
-    dados.to_csv(
-        f'./csv/{console}.csv',
-        mode='a',
-        sep=';',
-        index=False,
-        header=False
+#     dados.to_csv(
+#         f'./csv/{id_empresa}-{mac_atual}-{hora}.csv',
+#         mode='a',
+#         sep=';',
+#         index=False,
+#         header=False
+#     )
+
+# else:
+
+#     dados.to_csv(
+#         f'./csv/{id_empresa}-{mac_atual}-{hora}.csv',
+#         mode='w',
+#         sep=';',
+#         index=False,
+#         header=True
+#     )
+
+data_atual = datetime.now()
+ano = data_atual.strftime("%Y") 
+mes = data_atual.strftime("%m")  
+dia = data_atual.strftime("%d")  
+
+prefixo_s3 = f"{ano}/{mes}/{dia}"
+nome_arquivo = f"{id_empresa}-{mac_atual}-{hora}.csv"
+
+caminho_s3 = f"{prefixo_s3}/{nome_arquivo}"
+
+diretorio_local = "./csv"
+caminho_local = f"{diretorio_local}/{nome_arquivo}"
+
+if not os.path.exists(diretorio_local):
+    os.makedirs(diretorio_local)
+
+dados.to_csv(caminho_local, sep=";", index=False, header=True)
+print(f"Arquivo salvo localmente em: {caminho_local}")
+
+try:
+    print(f"iniciando o uploadno caminho: {caminho_s3}")
+
+    s3_client = boto3.client(
+        "s3",
+        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+        aws_session_token=os.getenv("AWS_SESSION_TOKEN"),
+        region_name=os.getenv("AWS_DEFAULT_REGION")
     )
 
-else:
-
-    dados.to_csv(
-        f'./csv/{console}.csv',
-        mode='w',
-        sep=';',
-        index=False,
-        header=True
+    s3_client.upload_file(
+        Filename=caminho_local,
+        Bucket=NOME_BUCKET,
+        Key=caminho_s3,
     )
+
+    print(
+        f"Arquivo enviado para: s3://{NOME_BUCKET}/{caminho_s3}"
+    )
+
+except Exception as e:
+    print(f"Erro ao enviar arquivo para o S3: {e}")
+
     
