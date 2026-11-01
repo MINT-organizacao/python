@@ -39,6 +39,11 @@ def buscar_id_empresa(mac_address):
         print(f"Erro ao conectar ou consultar o MySQL")
         id_empresa = "Erro na Busca"
 
+    finally:
+        if 'conexao' in locals() and conexao.is_connected():
+            cursor.close()
+            conexao.close()
+
     return id_empresa
 
 def buscar_componentes(mac_address, id_empresa):
