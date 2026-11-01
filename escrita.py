@@ -78,6 +78,11 @@ mac_atual = get_mac_address()
 print(f"mac '{mac_atual}'")
  
 id_empresa = buscar_id_empresa(mac_atual)
+
+if not isinstance(id_empresa, int):
+    raise ValueError(
+        f"Equipamento {mac_atual} não possui empresa cadastrada."
+    )
  
 componentes = buscar_componentes(mac_atual, id_empresa)
  
