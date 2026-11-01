@@ -85,6 +85,7 @@ if not isinstance(id_empresa, int):
     )
  
 componentes = buscar_componentes(mac_atual, id_empresa)
+
  
 monitora_cpu = False
 monitora_memoria = False
@@ -110,7 +111,6 @@ hora = datetime.now().strftime('%d-%m-%y_%H-%M-%S')
 header = [
     'mac',
     'horario',
-    'id_hospital',
     'cpu_usada_pct', 
     'quantidade_nucleos', 
     'frequencia_cpu_ghz', 
@@ -129,6 +129,8 @@ header = [
     'pacotes_descartados',
     'uptime'
 ]
+
+
  
  
 lista_dados = []
@@ -140,7 +142,6 @@ for x in range(20):
     dados = {
         'mac': get_mac_address(),
         'horario': datetime.now(),
-        'id_hospital': id_empresa,
         'cpu_usada_pct': None,
         'quantidade_nucleos': None,
         'frequencia_cpu_ghz': None,
