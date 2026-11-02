@@ -74,7 +74,7 @@ def buscar_componentes(mac_address, id_empresa):
             conexao.close()
     return componentes
 
-mac_atual = get_mac_address()
+mac_atual = get_mac_address().replace("-", ":").upper()
 print(f"mac '{mac_atual}'")
  
 id_empresa = buscar_id_empresa(mac_atual)
@@ -140,7 +140,7 @@ boot_time = psutil.boot_time()
 for x in range(20):
 
     dados = {
-        'mac': get_mac_address(),
+        'mac': mac_atual,
         'horario': datetime.now(),
         'cpu_usada_pct': None,
         'quantidade_nucleos': None,
