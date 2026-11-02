@@ -89,8 +89,6 @@ def silver(s3_client, df, nome_arquivo, data_atual):
 
     df = df.drop(columns=['horario'])
 
-    df['mac'] = df['mac'].astype(str).str.upper().str.replace(':', '')
-
     if df['uptime'].isnull().sum() == 0:
         df['uptime'] = df['uptime'].astype(str).str.strip()
 
