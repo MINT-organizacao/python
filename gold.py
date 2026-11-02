@@ -10,7 +10,7 @@ def gold(s3_client, df, nome_arquivo_saida, pasta_data):
         indent=4
     )
 
-    nome_arquivo_gold = nome_arquivo_saida.replace('.csv', '.json')
+    nome_arquivo_gold = nome_arquivo_saida.replace(':', '-').replace('.csv', '.json')
 
     caminho_s3_gold = f"bucket-gold/{nome_arquivo_gold}"
 
