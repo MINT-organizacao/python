@@ -59,7 +59,7 @@ def buscar_componentes(mac_address, id_empresa):
         cursor = conexao.cursor()
 
         query = "select cm.nome from componente_monitorado cm join equip_comp ec on cm.id = ec.fk_componente join equipamento eq on ec.fk_equipamento = eq.id where lower(eq.mac_address) = %s and ec.situacao = 1 and eq.fk_empresa = %s; "
-        cursor.execute(query, (mac_address.lower(), id_empresa))
+        cursor.execute(query, (mac_address.upper(), id_empresa))
 
         resultados = cursor.fetchall()
         if resultados:
