@@ -1,53 +1,34 @@
 
-import requests
 import os
 import json
-from datetime import datetime
+import time
+import requests
+
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
-load_dotenv()
 
-url = os.getenv("JIRA_URL")
-email = os.getenv("JIRA_EMAIL")
-token = os.getenv("JIRA_TOKEN")
-projeto = os.getenv("JIRA_PROJECT")
+# Configurações
+BASE = Path(__file__).resolve().parent.parent
 
+load_dotenv(BASE / ".env")
 
-def buscar_chamados():
+JIRA_URL = os.getenv("JIRA_URL", "").rstrip("/")
+JIRA_EMAIL = os.getenv("JIRA_EMAIL")
+JIRA_TOKEN = os.getenv("JIRA_TOKEN")
+JIRA_PROJECT = os.getenv("JIRA_PROJECT", "SUP")
 
-    resposta = requests.get(
-        f"{url.rstrip('/')}/rest/api/3/search/jql",
-        auth=(email, token),
-        headers={"Accept": "application/json"},
-        params={
-            "jql": f"project = {projeto}",
-            "maxResults": 100,
-            "fields": "*all"
-        },
-        timeout=30
-    )
+PASTA = BASE / "data" / "jira"
+CONTROLE = PASTA / "last_sync.json"
 
-    resposta.raise_for_status()
+INTERVALO = 300  # 5 minutos
 
-    return resposta.json()
+PASTA.mkdir(parents=True, exist_ok=True)
+
+#guardo email e token na session para reutilizar em cada requisicao
+sessao = requests.Session()
+sessao.auth = (JIRA_EMAIL, JIRA_TOKEN)
+sessao.headers.update({"Accept": "application/json"})
 
 
-def salvar_json(dados):
-
-    pasta = os.path.join(os.path.dirname(__file__), "jira")
-
-    os.makedirs(pasta, exist_ok=True)
-
-    data = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-
-    caminho = os.path.join(pasta, f"chamados_{data}.json")
-
-    with open(caminho, "w", encoding="utf-8") as arquivo:
-        json.dump(dados, arquivo, ensure_ascii=False, indent=4)
-
-    print(f"JSON salvo em: {caminho}")
-
-
-dados = buscar_chamados()
-
-salvar_json(dados)
