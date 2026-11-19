@@ -48,4 +48,12 @@ def salvar_json(caminho, dados):
     with open(caminho, "w", encoding="utf-8") as arquivo: #encoding deixa salvar com caracteres especiais
         json.dump(dados, arquivo ,ensure_ascii=False,indent=4) # ensurance_ascii deixa carac especial
 
+def ultima_consulta():
+    if not CONTROLE.exists():
+        return None
+    with open(CONTROLE,"r", encoding="utf-8") as arquivo:
+        dados = json.load(arquivo)
+
+    return datetime.fromisoformat(dados["data"])
+
 
