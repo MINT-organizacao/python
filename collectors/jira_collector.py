@@ -43,5 +43,9 @@ def consultar_api(caminho, parametros=None): #none parametros adicionais
     resposta.raise_for_status() #excessao caso der erro
 
     return resposta.json()
-    
+
+def salvar_json(caminho, dados):
+    with open(caminho, "w", encoding="utf-8") as arquivo: #encoding deixa salvar com caracteres especiais
+        json.dump(dados, arquivo ,ensure_ascii=False,indent=4) # ensurance_ascii deixa carac especial
+
 
