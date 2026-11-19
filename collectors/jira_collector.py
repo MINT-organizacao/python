@@ -31,4 +31,17 @@ sessao = requests.Session()
 sessao.auth = (JIRA_EMAIL, JIRA_TOKEN)
 sessao.headers.update({"Accept": "application/json"})
 
+def consultar_api(caminho, parametros=None): #none parametros adicionais
+    url = f"{JIRA_URL}{caminho}"
+
+    resposta = sessao.get(
+        url,
+        params=parametros,
+        timeout=30
+    )
+
+    resposta.raise_for_status() #excessao caso der erro
+
+    return resposta.json()
+    
 
