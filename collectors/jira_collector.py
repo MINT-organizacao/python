@@ -57,3 +57,16 @@ def ultima_consulta():
     return datetime.fromisoformat(dados["data"])
 
 
+def buscar_chamados(ultima_data):
+    jql = f"project = {JIRA_PROJECT}"
+
+    if ultima_data is not None:
+        data_formatada = ultima_data.strftime("%Y-%m-%d %H:%M")
+        jql += f' AND updated >= "{data_formatada}"'
+    parametros = {
+        "jql": jql,
+        "maxResults": 100,
+        "fields": "summary,status,assignee,created,updated,resolutiondate"
+    }
+
+
