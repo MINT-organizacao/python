@@ -4,6 +4,7 @@ import json
 import time
 import requests
 
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
@@ -22,7 +23,7 @@ JIRA_PROJECT = os.getenv("JIRA_PROJECT", "SUP")
 PASTA = BASE / "data" / "jira"
 CONTROLE = PASTA / "last_sync.json"
 
-INTERVALO = 300  # 5 minutos
+INTERVALO = 10  
 
 PASTA.mkdir(parents=True, exist_ok=True)
 
@@ -61,13 +62,18 @@ def buscar_chamados(ultima_data):
     jql = f"project = {JIRA_PROJECT}"
 
     if ultima_data is not None:
-        data_formatada = ultima_data.strftime("%Y-%m-%d %H:%M")
+        data_segura = ultima_data - timedelta(minutes=10)
+        data_local = data_segura.astimezone(ZoneInfo("America/Sao_Paulo"))
+        data_formatada = data_local.strftime("%Y-%m-%d %H:%M")
+
         jql += f' AND updated >= "{data_formatada}"'
+
     parametros = {
         "jql": jql,
         "maxResults": 100,
         "fields": "summary,status,assignee,created,updated,resolutiondate"
     }
+
 
     chamados = []
 
@@ -96,10 +102,45 @@ def buscar_historico(chave):
     return historico
 
 def coletar():
+    agora = datetime.now(timezone.utc)
+
     ultima_data = ultima_consulta()
     chamados = buscar_chamados(ultima_data)
+
+    print(f"Chamados encontrados: {len(chamados)}")
 
     for chamado in chamados:
         chave = chamado["key"]
         historico = buscar_historico(chave)
 
+        dados = {
+            "chamado": chamado,
+            "historico": historico
+        }
+
+        caminho = PASTA / f"{chave}.json"
+        salvar_json(caminho, dados)
+
+        print(f"Chamado {chave} salvo!")
+
+
+
+    salvar_json(CONTROLE, {
+        "data": agora.isoformat()
+    })
+
+
+def main():
+    while True:
+        coletar()
+        print("Coleta do Jira finalizada!")
+        time.sleep(INTERVALO)
+
+
+if __name__ == "__main__":
+    main()
+
+
+
+
+    
