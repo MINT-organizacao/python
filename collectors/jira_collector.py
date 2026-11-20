@@ -69,4 +69,37 @@ def buscar_chamados(ultima_data):
         "fields": "summary,status,assignee,created,updated,resolutiondate"
     }
 
+    chamados = []
+
+    while True:
+        resposta = consultar_api("/rest/api/3/search/jql", parametros)
+
+        chamados.extend(resposta.get("issues", []))
+
+        token = resposta.get("nextPageToken")
+
+        if not token:
+            break
+
+        parametros["nextPageToken"] = token
+
+    return chamados
+
+
+def buscar_historico(chave):
+    caminho = f"/rest/api/3/issue/{chave}/changelog"
+
+    resposta = consultar_api(caminho, {"maxResults": 100})
+
+    historico = resposta.get("values", [])
+
+    return historico
+
+def coletar():
+    ultima_data = ultima_consulta()
+    chamados = buscar_chamados(ultima_data)
+
+    for chamado in chamados:
+        chave = chamado["key"]
+        historico = buscar_historico(chave)
 
