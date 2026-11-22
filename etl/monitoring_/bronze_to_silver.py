@@ -3,6 +3,7 @@ import boto3
 import os
 from io import BytesIO
 from dotenv import load_dotenv
+import time
 
 load_dotenv()
 
@@ -12,15 +13,37 @@ s3 = boto3.client("s3")
 def buscar_arquivos_bronze():
     arquivos = []
 
+    # pega tods os arquivos do silvet e lista em paginas
     resposta = s3.get_paginator("list_objects_v2")
 
+    datas = []
+
+    for pagina in resposta.paginate(
+        Bucket=NOME_BUCKET,
+        Prefix="bucket-silver/"
+    ):
+        for objeto in pagina.get("Contents", []):
+            datas.append(objeto["Key"][14:24]) #pega do caminho dos arquivos os caract da posicao 14 á 23
+
+
+    # descobre a última data processada
+    ultima_data = max(datas) if datas else None
+
+    # procura arquivos da bronze a partir dessa data
     for pagina in resposta.paginate(
         Bucket=NOME_BUCKET,
         Prefix="bucket-bronze/"
     ):
         for objeto in pagina.get("Contents", []):
-            if objeto["Key"].endswith(".csv"):
-                arquivos.append(objeto["Key"])
+            caminho = objeto["Key"]
+
+            if not caminho.endswith(".csv"):
+                continue
+
+            data_arquivo = caminho[14:24]
+
+            if ultima_data is None or data_arquivo >= ultima_data:
+                arquivos.append(caminho)
 
     return arquivos
 
@@ -63,4 +86,31 @@ def arquivo_ja_processado(caminho_bronze):
         raise
 
 
+def salvar_silver(df, caminho_bronze):
+    caminho_silver = caminho_bronze.replace(
+        "bucket-bronze/", "bucket-silver/"
+    )
 
+    csv = df.to_csv(index=False, sep=";")
+
+    s3.put_object(
+        Bucket=NOME_BUCKET,
+        Key=caminho_silver,
+        Body=csv.encode("utf-8")
+    )
+
+    print(f"Salvo na Silver: {caminho_silver}")
+
+
+if __name__ == "__main__":
+    arquivos = buscar_arquivos_bronze()
+
+    for caminho in arquivos:
+        if arquivo_ja_processado(caminho):
+            print(f"Já processado: {caminho}")
+            continue
+
+        dados = tratar_dados(caminho)
+        salvar_silver(dados, caminho)
+
+    print("Processamento finalizado!")
