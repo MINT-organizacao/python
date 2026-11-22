@@ -102,15 +102,29 @@ def salvar_silver(df, caminho_bronze):
     print(f"Salvo na Silver: {caminho_silver}")
 
 
+def iniciar_tratamento():
+    while True: # mantem ela funcionando
+        try:
+            arquivos = buscar_arquivos_bronze()
+
+            for caminho in arquivos:
+                if arquivo_ja_processado(caminho):
+                    continue
+
+                dados = tratar_dados(caminho)
+                salvar_silver(dados, caminho)
+
+            print("Verificação finalizada!")
+            time.sleep(60)
+
+        except KeyboardInterrupt: #se der cntl + c encerra
+            print("Tratamento encerrado.")
+            break
+ 
+        except Exception as erro: #se tiver algum erro avisa
+            print(f"Erro no tratamento: {erro}")
+            time.sleep(60) #espera 1min pra verificar de novo
+
+
 if __name__ == "__main__":
-    arquivos = buscar_arquivos_bronze()
-
-    for caminho in arquivos:
-        if arquivo_ja_processado(caminho):
-            print(f"Já processado: {caminho}")
-            continue
-
-        dados = tratar_dados(caminho)
-        salvar_silver(dados, caminho)
-
-    print("Processamento finalizado!")
+    iniciar_tratamento()
