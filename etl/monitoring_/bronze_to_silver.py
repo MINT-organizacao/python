@@ -23,11 +23,18 @@ def buscar_arquivos_bronze():
         Prefix="bucket-silver/"
     ):
         for objeto in pagina.get("Contents", []):
-            datas.append(objeto["Key"][14:24]) #pega do caminho dos arquivos os caract da posicao 14 á 23
+            caminho = objeto["Key"]
+
+            partes = caminho.split("/")
+
+            if len(partes) >= 5 and partes[1].isdigit() and partes[2].isdigit() and partes[3].isdigit():
+                data = "/".join(partes[1:4])
+                datas.append(data)
 
 
     # descobre a última data processada
     ultima_data = max(datas) if datas else None
+    print("Última data da Silver:", ultima_data)
 
     # procura arquivos da bronze a partir dessa data
     for pagina in resposta.paginate(
@@ -36,6 +43,7 @@ def buscar_arquivos_bronze():
     ):
         for objeto in pagina.get("Contents", []):
             caminho = objeto["Key"]
+            # print("Arquivo encontrado na Bronze:", caminho)
 
             if not caminho.endswith(".csv"):
                 continue
@@ -106,9 +114,13 @@ def iniciar_tratamento():
     while True: # mantem ela funcionando
         try:
             arquivos = buscar_arquivos_bronze()
+            print(f"Arquivos encontrados: {len(arquivos)}")
 
             for caminho in arquivos:
+                print(f"Verificando: {caminho}")
+
                 if arquivo_ja_processado(caminho):
+                    print("Já processado")
                     continue
 
                 dados = tratar_dados(caminho)
