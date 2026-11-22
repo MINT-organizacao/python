@@ -45,10 +45,22 @@ def tratar_dados(caminho_csv):
 
     return df
 
-if __name__ == "__main__":
-    arquivos = buscar_arquivos_bronze()
+def arquivo_ja_processado(caminho_bronze):
+    caminho_silver = caminho_bronze.replace(
+        "bucket-bronze/", "bucket-silver/"
+    )
 
-    for caminho in arquivos:
-        dados = tratar_dados(caminho)
-        print(f"Arquivo: {caminho}")
-        print(dados.to_string(index=False))
+    try:
+        s3.head_object( #verifica se o arquivo ja existe no silver
+            Bucket=NOME_BUCKET,
+            Key=caminho_silver
+        )
+        return True
+
+    except s3.exceptions.ClientError as erro:
+        if erro.response["Error"]["Code"] == "404":
+            return False
+        raise
+
+
+
