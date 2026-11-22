@@ -94,9 +94,9 @@ def capturar(comando):
 lista_dados = []
 
 
-for x in range(20):
+for x in range(5):
 
-    time.sleep(3)
+    time.sleep(2)
 
     dados = {
         "mac": mac_atual,
@@ -119,7 +119,7 @@ nome = "bucket-bronze"
 prefixo_s3 = f"{nome}/{ano}/{mes}/{dia}"
 nome_arquivo = f"{id_empresa}-{mac_atual}-{hora}.csv"
 caminho_s3 = f"{prefixo_s3}/{nome_arquivo}"
-diretorio_local = "./csv"
+diretorio_local = "../csv-monitoring"
 caminho_local = f"{diretorio_local}/{nome_arquivo}"
  
 if not os.path.exists(diretorio_local):
