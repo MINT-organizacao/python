@@ -1,7 +1,35 @@
 import pandas as pd
+import boto3
+import os
+from io import BytesIO
+from dotenv import load_dotenv
+
+load_dotenv()
+
+NOME_BUCKET = os.getenv("NOME_BUCKET")
+s3 = boto3.client("s3")
+
+def buscar_arquivos_bronze():
+    arquivos = []
+
+    resposta = s3.get_paginator("list_objects_v2")
+
+    for pagina in resposta.paginate(
+        Bucket=NOME_BUCKET,
+        Prefix="bucket-bronze/"
+    ):
+        for objeto in pagina.get("Contents", []):
+            if objeto["Key"].endswith(".csv"):
+                arquivos.append(objeto["Key"])
+
+    return arquivos
+
+
 
 def tratar_dados(caminho_csv):
-    df = pd.read_csv(caminho_csv, sep=";") #le o csv e tranforma em data.framee
+    arquivo = s3.get_object(Bucket=NOME_BUCKET, Key=caminho_csv)
+
+    df = pd.read_csv(BytesIO(arquivo["Body"].read()), sep=";") #le o csv e tranforma em data.frame
 
     df = df.melt(
         id_vars=["mac", "horario"], #colunas que vao ser fixas
@@ -16,3 +44,11 @@ def tratar_dados(caminho_csv):
     df = df.drop_duplicates() #remove duplicado
 
     return df
+
+if __name__ == "__main__":
+    arquivos = buscar_arquivos_bronze()
+
+    for caminho in arquivos:
+        dados = tratar_dados(caminho)
+        print(f"Arquivo: {caminho}")
+        print(dados.to_string(index=False))
