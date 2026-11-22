@@ -1,26 +1,18 @@
-from etl.monitoring_.bronze import NOME_DO_BUCKET
+import pandas as pd
 
+def tratar_dados(caminho_csv):
+    df = pd.read_csv(caminho_csv, sep=";") #le o csv e tranforma em data.framee
 
-# gold
-def gold(s3_client, df, nome_arquivo_saida, pasta_data):
-
-    conteudo_json = df.to_json(
-        orient='records',
-        force_ascii=False,
-        indent=4
+    df = df.melt(
+        id_vars=["mac", "horario"], #colunas que vao ser fixas
+        var_name="componente", #nome da coluna que guarda o comp
+        value_name="valor" #nome da coluna que guarda valor
     )
 
-    nome_arquivo_gold = nome_arquivo_saida.replace('.csv', '.json')
+    df["horario"] = pd.to_datetime(df["horario"], errors="coerce") #deixa horario padrao
+    df["valor"] = pd.to_numeric(df["valor"], errors="coerce") #garante q tudo é numero
 
-    caminho_s3_gold = f"bucket-gold/{pasta_data}/{nome_arquivo_gold}"
+    df = df.dropna() #remove coleta invalida
+    df = df.drop_duplicates() #remove duplicado
 
-    print(f"envia /{NOME_DO_BUCKET}/{caminho_s3_gold}")
-
-    s3_client.put_object(
-        Bucket=NOME_DO_BUCKET,
-        Key=caminho_s3_gold,
-        Body=conteudo_json,
-        ContentType='application/json'
-    )
-
-    print("upload gold ok")
+    return df
