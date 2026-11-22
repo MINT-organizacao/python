@@ -18,7 +18,7 @@ def conectar_banco():
         host=os.getenv("DB_HOST"),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
-        database=os.getenv("DB_NAME")
+        database=os.getenv("DB_DATABASE")
     )
 
     return conexao
@@ -138,6 +138,39 @@ def buscar_limites():
 
 
 
+
+def verificar_alertas(df, limites):
+
+    # junta os dados coletados com os limites do banco
+    df = df.merge(limites, on=["mac", "componente"], how="left")
+
+    # cria a coluna de status
+    df["status"] = "Normal"
+
+    # percorre cada linha do df
+    for indice, linha in df.iterrows():
+
+        valor = linha["valor"]
+        minimo = linha["limite_min"]
+        maximo = linha["limite_max"]
+
+        if pd.isna(minimo) and pd.isna(maximo): # isna verifica se valor esta vazio
+            df.at[indice, "status"] = "Sem limite"
+
+        elif pd.notna(minimo) and valor < minimo: # verifica se valor é preenchido
+            df.at[indice, "status"] = "Alerta"
+
+        elif pd.notna(maximo) and valor > maximo:
+            df.at[indice, "status"] = "Alerta"
+
+    quantidade_alertas = (df["status"] == "Alerta").sum()
+
+    print(f"alertas encontrados: {quantidade_alertas}")
+
+    return df
+
+
+
 def salvar_silver(df, caminho_bronze):
     caminho_silver = caminho_bronze.replace(
         "bucket-bronze/", "bucket-silver/"
@@ -161,6 +194,7 @@ def iniciar_tratamento():
     while True: # mantem ela funcionando
         try:
             arquivos = buscar_arquivos_bronze()
+            limites = buscar_limites()
             print(f"Arquivos encontrados: {len(arquivos)}")
 
             for caminho in arquivos:
@@ -171,6 +205,7 @@ def iniciar_tratamento():
                     continue
 
                 dados = tratar_dados(caminho)
+                dados = verificar_alertas(dados, limites)
                 salvar_silver(dados, caminho)
 
             print("Verificação finalizada!")
