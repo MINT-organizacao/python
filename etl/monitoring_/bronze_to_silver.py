@@ -122,7 +122,7 @@ def buscar_limites():
     try:
         cursor = conexao.cursor(dictionary=True)
 
-        consulta = "select e.mac_address as mac, cm.identificador as componente, ec.limite_min, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'  "
+        consulta = "select e.mac_address as mac, e.fk_empresa as id_empresa, e.fk_hospital as id_hospital, cm.identificador as componente, ec.limite_min, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'"
 
         cursor.execute(consulta)
         limites = cursor.fetchall()
@@ -130,7 +130,14 @@ def buscar_limites():
 
         return pd.DataFrame(
             limites,
-            columns=["mac", "componente", "limite_min", "limite_max"]
+            columns=[
+                "mac",
+                "id_empresa",
+                "id_hospital",
+                "componente",
+                "limite_min",
+                "limite_max"
+            ]
         )
 
     finally:
