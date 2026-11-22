@@ -4,11 +4,27 @@ import os
 from io import BytesIO
 from dotenv import load_dotenv
 import time
+import mysql.connector
 
 load_dotenv()
 
 NOME_BUCKET = os.getenv("NOME_BUCKET")
 s3 = boto3.client("s3")
+
+
+
+def conectar_banco():
+    conexao = mysql.connector.connect(
+        host=os.getenv("DB_HOST"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database=os.getenv("DB_NAME")
+    )
+
+    return conexao
+
+
+
 
 def buscar_arquivos_bronze():
     arquivos = []
@@ -57,6 +73,8 @@ def buscar_arquivos_bronze():
 
 
 
+
+
 def tratar_dados(caminho_csv):
     arquivo = s3.get_object(Bucket=NOME_BUCKET, Key=caminho_csv)
 
@@ -76,6 +94,9 @@ def tratar_dados(caminho_csv):
 
     return df
 
+
+
+
 def arquivo_ja_processado(caminho_bronze):
     caminho_silver = caminho_bronze.replace(
         "bucket-bronze/", "bucket-silver/"
@@ -94,6 +115,29 @@ def arquivo_ja_processado(caminho_bronze):
         raise
 
 
+
+def buscar_limites():
+    conexao = conectar_banco()
+
+    try:
+        cursor = conexao.cursor(dictionary=True)
+
+        consulta = "select e.mac_address as mac, cm.identificador as componente, ec.limite_min, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'  "
+
+        cursor.execute(consulta)
+        limites = cursor.fetchall()
+        cursor.close()
+
+        return pd.DataFrame(
+            limites,
+            columns=["mac", "componente", "limite_min", "limite_max"]
+        )
+
+    finally:
+        conexao.close()
+
+
+
 def salvar_silver(df, caminho_bronze):
     caminho_silver = caminho_bronze.replace(
         "bucket-bronze/", "bucket-silver/"
@@ -108,6 +152,9 @@ def salvar_silver(df, caminho_bronze):
     )
 
     print(f"Salvo na Silver: {caminho_silver}")
+
+
+
 
 
 def iniciar_tratamento():
@@ -136,6 +183,9 @@ def iniciar_tratamento():
         except Exception as erro: #se tiver algum erro avisa
             print(f"Erro no tratamento: {erro}")
             time.sleep(60) #espera 1min pra verificar de novo
+
+
+
 
 
 if __name__ == "__main__":
