@@ -29,45 +29,20 @@ def conectar_banco():
 def buscar_arquivos_bronze():
     arquivos = []
 
-    # pega tods os arquivos do silvet e lista em paginas
     resposta = s3.get_paginator("list_objects_v2")
 
-    datas = []
-
-    for pagina in resposta.paginate(
-        Bucket=NOME_BUCKET,
-        Prefix="bucket-silver/"
-    ):
-        for objeto in pagina.get("Contents", []):
-            caminho = objeto["Key"]
-
-            partes = caminho.split("/")
-
-            if len(partes) >= 5 and partes[1].isdigit() and partes[2].isdigit() and partes[3].isdigit():
-                data = "/".join(partes[1:4])
-                datas.append(data)
-
-
-    # descobre a última data processada
-    ultima_data = max(datas) if datas else None
-    print("Última data da Silver:", ultima_data)
-
-    # procura arquivos da bronze a partir dessa data
+    # procura os arquivos da Bronze
     for pagina in resposta.paginate(
         Bucket=NOME_BUCKET,
         Prefix="bucket-bronze/"
     ):
         for objeto in pagina.get("Contents", []):
             caminho = objeto["Key"]
-            # print("Arquivo encontrado na Bronze:", caminho)
 
             if not caminho.endswith(".csv"):
                 continue
 
-            data_arquivo = caminho[14:24]
-
-            if ultima_data is None or data_arquivo >= ultima_data:
-                arquivos.append(caminho)
+            arquivos.append(caminho)
 
     return arquivos
 
