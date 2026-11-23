@@ -10,6 +10,8 @@ load_dotenv()
 NOME_BUCKET = os.getenv("NOME_BUCKET")
 s3 = boto3.client("s3")
 
+#FUNCOES QUE MANDAM O CSV DO .JAR
+
 
 def buscar_arquivos_silver():
     arquivos = []
@@ -122,6 +124,10 @@ if __name__ == "__main__":
     for caminho in arquivos:
         dados = ler_arquivo_silver(caminho)
         salvar_gold(dados, caminho)
+
+
+
+#FUNCOES 
 
 
 
