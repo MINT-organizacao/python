@@ -122,7 +122,7 @@ def buscar_limites():
     try:
         cursor = conexao.cursor(dictionary=True)
 
-        consulta = "select e.mac_address as mac, e.fk_empresa as id_empresa, e.fk_hospital as id_hospital, cm.identificador as componente, ec.limite_min, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'"
+        consulta = "select e.mac_address as mac, cm.identificador as componente, ec.limite_min, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'  "
 
         cursor.execute(consulta)
         limites = cursor.fetchall()
@@ -130,14 +130,7 @@ def buscar_limites():
 
         return pd.DataFrame(
             limites,
-            columns=[
-                "mac",
-                "id_empresa",
-                "id_hospital",
-                "componente",
-                "limite_min",
-                "limite_max"
-            ]
+            columns=["mac", "componente", "limite_min", "limite_max"]
         )
 
     finally:
@@ -177,11 +170,32 @@ def verificar_alertas(df, limites):
     return df
 
 
+def buscar_equipamentos():
+    conexao = conectar_banco()
+
+    try:
+        cursor = conexao.cursor(dictionary=True)
+
+        cursor.execute("select mac_address as mac, fk_empresa as id_empresa, fk_hospital AS id_hospital from equipamento")
+
+        equipamentos = cursor.fetchall()
+        cursor.close()
+
+        return pd.DataFrame(
+            equipamentos,
+            columns=["mac", "id_empresa", "id_hospital"]
+        )
+
+    finally:
+        conexao.close()
+
 
 def salvar_silver(df, caminho_bronze):
     caminho_silver = caminho_bronze.replace(
         "bucket-bronze/", "bucket-silver/"
     )
+
+    df = df[["id_empresa", "id_hospital", "mac", "horario", "componente", "valor", "limite_min", "limite_max", "status"]]
 
     csv = df.to_csv(index=False, sep=";")
 
@@ -201,21 +215,30 @@ def iniciar_tratamento():
     while True: # mantem ela funcionando
         try:
             arquivos = buscar_arquivos_bronze()
+
             limites = buscar_limites()
-            print(f"Arquivos encontrados: {len(arquivos)}")
+            equipamentos = buscar_equipamentos()
 
             for caminho in arquivos:
-                print(f"Verificando: {caminho}")
 
                 if arquivo_ja_processado(caminho):
-                    print("Já processado")
                     continue
 
                 dados = tratar_dados(caminho)
+
+                # add empresa e hospital 
+                dados = dados.merge(
+                    equipamentos,
+                    on="mac",
+                    how="left"
+                )
+
+                # add limite e alertas
                 dados = verificar_alertas(dados, limites)
+
                 salvar_silver(dados, caminho)
 
-            print("Verificação finalizada!")
+            print("verificação finalizada")
             time.sleep(60)
 
         except KeyboardInterrupt: #se der cntl + c encerra
