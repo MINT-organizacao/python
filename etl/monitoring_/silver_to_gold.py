@@ -44,6 +44,21 @@ def ler_arquivo_silver(caminho):
     return dados
 
 
+def transformar_geral(dados):
+    geral = dados.pivot_table( #pivot_table transforma dados em nome de colunas e valores dele embaixo
+        index=["id_empresa", "id_hospital", "mac", "horario"],
+        columns="componente",
+        values="valor",
+        aggfunc="first"
+    ).reset_index()
+
+    geral.columns.name = None
+
+    return geral
+
+
+
+
 
 
 def salvar_gold(dados, caminho_silver):
@@ -65,21 +80,29 @@ def salvar_gold(dados, caminho_silver):
 
     caminho_gold = f"bucket-gold/empresa_{empresa}/geral/{ano}/{mes}/{dia}/{nome_arquivo}"
 
-    # verifica se o arquivo ja existe
+    # verifica se ja existe na Gold
     try:
-        s3.head_object(Bucket=NOME_BUCKET, Key=caminho_gold)
+        s3.head_object(
+            Bucket=NOME_BUCKET,
+            Key=caminho_gold
+        )
         return
+
     except s3.exceptions.ClientError as erro:
         if erro.response["Error"]["Code"] not in ["404", "NoSuchKey", "NotFound"]:
             raise
 
-    # converte os dados para JSON
-    json = dados.to_json(
+    # transforma os componentes em colunas
+    geral = transformar_geral(dados)
+
+    # converte para JSON
+    json = geral.to_json(
         orient="records",
         force_ascii=False,
         indent=4
     )
 
+    # salva na Gold
     s3.put_object(
         Bucket=NOME_BUCKET,
         Key=caminho_gold,
@@ -88,6 +111,7 @@ def salvar_gold(dados, caminho_silver):
     )
 
     print("Salvo na Gold:", caminho_gold)
+
 
 
 
