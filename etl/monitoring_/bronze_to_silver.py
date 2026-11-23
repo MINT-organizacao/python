@@ -116,21 +116,20 @@ def montar_caminho_silver(df, caminho_bronze):
     return caminho
 
 
-def arquivo_ja_processado(caminho_bronze):
-    caminho_silver = caminho_bronze.replace(
-        "bucket-bronze/", "bucket-silver/"
-    )
+def arquivo_ja_processado(caminho_silver): # le o arquivo e ve se ja tem no silver 
 
     try:
-        s3.head_object( #verifica se o arquivo ja existe no silver
+        s3.head_object(
             Bucket=NOME_BUCKET,
             Key=caminho_silver
         )
+
         return True
 
     except s3.exceptions.ClientError as erro:
         if erro.response["Error"]["Code"] == "404":
             return False
+
         raise
 
 
@@ -209,12 +208,13 @@ def buscar_equipamentos():
         conexao.close()
 
 
-def salvar_silver(df, caminho_bronze):
-    caminho_silver = caminho_bronze.replace(
-        "bucket-bronze/", "bucket-silver/"
-    )
+def salvar_silver(df, caminho_silver):
 
-    df = df[["id_empresa", "id_hospital", "mac", "horario", "componente", "valor", "limite_min", "limite_max", "status"]]
+    df = df[[
+        "id_empresa", "id_hospital", "mac",
+        "horario", "componente", "valor",
+        "limite_min", "limite_max", "status"
+    ]]
 
     csv = df.to_csv(index=False, sep=";")
 
@@ -230,6 +230,7 @@ def salvar_silver(df, caminho_bronze):
 
 
 
+
 def iniciar_tratamento():
     while True: # mantem ela funcionando
         try:
@@ -240,33 +241,44 @@ def iniciar_tratamento():
 
             for caminho in arquivos:
 
-                if arquivo_ja_processado(caminho):
-                    continue
-
                 dados = tratar_dados(caminho)
 
-                # add empresa e hospital 
+                if dados.empty:
+                    continue
+
+                # add empresa e hospital
                 dados = dados.merge(
                     equipamentos,
                     on="mac",
                     how="left"
                 )
 
-                # add limite e alertas
+                # verifica se achou empr e hosp
+                if dados[["id_empresa", "id_hospital"]].isna().any().any():
+                    print("Equipamento sem empresa ou hospital:", caminho)
+                    continue
+
+                # fala o caminho certo
+                caminho_silver = montar_caminho_silver(dados, caminho)
+
+                # verifica se ja foi tratado
+                if arquivo_ja_processado(caminho_silver):
+                    continue
+
                 dados = verificar_alertas(dados, limites)
 
-                salvar_silver(dados, caminho)
+                salvar_silver(dados, caminho_silver)
 
             print("verificação finalizada")
             time.sleep(60)
 
-        except KeyboardInterrupt: #se der cntl + c encerra
-            print("Tratamento encerrado.")
+        except KeyboardInterrupt: # se der ctrl + c encerra
+            print("tratamento encerrado")
             break
- 
-        except Exception as erro: #se tiver algum erro avisa
-            print(f"Erro no tratamento: {erro}")
-            time.sleep(60) #espera 1min pra verificar de novo
+
+        except Exception as erro: # se tiver algum erro avisa
+            print(f"erro no tratamento: {erro}")
+            time.sleep(60)
 
 
 
