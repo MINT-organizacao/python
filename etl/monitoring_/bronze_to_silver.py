@@ -96,6 +96,25 @@ def tratar_dados(caminho_csv):
 
 
 
+def montar_caminho_silver(df, caminho_bronze):
+
+    empresa = int(df["id_empresa"].iloc[0]) # iloc peca os dados da primeira linha
+    hospital = int(df["id_hospital"].iloc[0])
+    mac = df["mac"].iloc[0]
+
+    mac = mac.replace(":", "-") # troca : por - prann dar erro de pasta
+
+    partes = caminho_bronze.split("/")
+
+    ano = partes[1]
+    mes = partes[2]
+    dia = partes[3]
+    arquivo = partes[4]
+
+    caminho = f"bucket-silver/empresa_{empresa}/hospital_{hospital}/{mac}/{ano}/{mes}/{dia}/{arquivo}"
+
+    return caminho
+
 
 def arquivo_ja_processado(caminho_bronze):
     caminho_silver = caminho_bronze.replace(
