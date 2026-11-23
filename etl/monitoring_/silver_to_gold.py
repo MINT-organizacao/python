@@ -28,3 +28,17 @@ def buscar_arquivos_silver():
 
     return arquivos
 
+
+
+def ler_arquivo_silver(caminho):
+    resposta = s3.get_object(
+        Bucket=NOME_BUCKET,
+        Key=caminho
+    )
+
+    dados = pd.read_csv(
+        BytesIO(resposta["Body"].read()),
+        sep=";"
+    )
+
+    return dados
