@@ -1,0 +1,139 @@
+import pandas as pd
+import json
+import boto3
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+from io import StringIO
+
+# Configurações
+BASE = Path(__file__).resolve().parents[2]
+load_dotenv(BASE / ".env")
+
+NOME_BUCKET = os.getenv("NOME_BUCKET")
+s3 = boto3.client("s3")
+
+BRONZE = "bucket-bronze/jira/"
+SILVER = "bucket-silver/jira/chamados_jira.csv"
+
+
+def tratar_chamado(dados):
+
+    chamado = dados["chamado"]
+    campos = chamado["fields"]
+
+    descricao = campos.get("summary", "")
+
+    mac = None
+
+    if "[" in descricao and "]" in descricao:
+        mac = descricao.split("[")[1].split("]")[0]
+
+    componente = None
+
+    if "RAM" in descricao.upper():
+        componente = "RAM"
+    elif "CPU" in descricao.upper():
+        componente = "CPU"
+    elif "DISCO" in descricao.upper():
+        componente = "Disco"
+    elif "REDE" in descricao.upper():
+        componente = "Rede"
+
+    responsavel = campos.get("assignee")
+
+    if responsavel:
+        responsavel = responsavel.get("displayName")
+
+    status = campos.get("status") or {}
+
+    return {
+        "id_chamado": chamado["key"],
+        "mac": mac,
+        "componente": componente,
+        "descricao": descricao,
+        "status": status.get("name"),
+        "responsavel": responsavel,
+        "data_abertura": campos.get("created"),
+        "data_atualizacao": campos.get("updated"),
+        "data_resolucao": campos.get("resolutiondate")
+    }
+
+
+def transformar():
+
+    chamados = []
+
+    # Lista arquivos da Bronze no S3
+    resposta = s3.list_objects_v2(
+        Bucket=NOME_BUCKET,
+        Prefix=BRONZE
+    )
+
+    arquivos = resposta.get("Contents", [])
+
+    for arquivo in arquivos:
+
+        chave = arquivo["Key"]
+
+        if not chave.endswith(".json"):
+            continue
+
+        if chave.endswith("last_sync.json"):
+            continue
+
+        # Lê JSON diretamente do S3
+        resposta_json = s3.get_object(
+            Bucket=NOME_BUCKET,
+            Key=chave
+        )
+
+        dados = json.loads(
+            resposta_json["Body"].read().decode("utf-8")
+        )
+
+        chamados.append(tratar_chamado(dados))
+
+    if not chamados:
+        print("Nenhum chamado encontrado na Bronze!")
+        return
+
+    df = pd.DataFrame(chamados)
+
+    colunas_datas = [
+        "data_abertura",
+        "data_atualizacao",
+        "data_resolucao"
+    ]
+
+    for coluna in colunas_datas:
+        df[coluna] = pd.to_datetime(
+            df[coluna],
+            errors="coerce",
+            utc=True
+        )
+
+    df["tempo_resolucao_min"] = (
+        df["data_resolucao"] - df["data_abertura"]
+    ).dt.total_seconds() / 60
+
+    df = df.drop_duplicates(subset=["id_chamado"])
+
+    # Converte DataFrame em CSV
+    csv_buffer = StringIO()
+    df.to_csv(csv_buffer, index=False, sep=";")
+
+    # Envia CSV para Silver no S3
+    s3.put_object(
+        Bucket=NOME_BUCKET,
+        Key=SILVER,
+        Body=csv_buffer.getvalue().encode("utf-8"),
+        ContentType="text/csv"
+    )
+
+    print("Silver gerada:", SILVER)
+    print("Total de chamados:", len(df))
+
+
+if __name__ == "__main__":
+    transformar()
