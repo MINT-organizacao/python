@@ -119,15 +119,23 @@ def salvar_gold(dados, caminho_silver):
 
 
 if __name__ == "__main__":
-    arquivos = buscar_arquivos_silver()
 
-    for caminho in arquivos:
-        dados = ler_arquivo_silver(caminho)
-        salvar_gold(dados, caminho)
+    while True:
+        print("Iniciando Silver to Gold...")
 
+        try:
+            arquivos = buscar_arquivos_silver()
 
+            for caminho in arquivos:
+                dados = ler_arquivo_silver(caminho)
+                salvar_gold(dados, caminho)
 
-#FUNCOES 
+            print("Silver to Gold finalizado!")
+
+        except Exception as erro:
+            print("erro no Silver to Gold:", erro)
+
+        time.sleep(60)
 
 
 
