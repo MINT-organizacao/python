@@ -3,6 +3,7 @@ import os
 import json
 import time
 import requests
+import boto3
 
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -10,8 +11,17 @@ from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
 
-# Configurações
 BASE = Path(__file__).resolve().parent.parent
+
+load_dotenv(BASE / ".env")
+
+NOME_BUCKET = os.getenv("NOME_BUCKET")
+s3 = boto3.client("s3")
+
+print("Bucket:", NOME_BUCKET)
+print("Arquivo .env encontrado:", (BASE / ".env").exists())
+
+load_dotenv(BASE / ".env")
 
 load_dotenv(BASE / ".env")
 
@@ -101,6 +111,20 @@ def buscar_historico(chave):
 
     return historico
 
+def enviar_bronze(caminho, chave):
+
+    caminho_s3 = f"bucket-bronze/jira/{chave}.json"
+
+    s3.upload_file(
+        str(caminho),
+        NOME_BUCKET,
+        caminho_s3
+    )
+
+    print(f"Enviado para Bronze: {caminho_s3}")
+
+
+
 def coletar():
     agora = datetime.now(timezone.utc)
 
@@ -123,11 +147,16 @@ def coletar():
 
         print(f"Chamado {chave} salvo!")
 
+        enviar_bronze(caminho, chave)
+
 
 
     salvar_json(CONTROLE, {
         "data": agora.isoformat()
     })
+
+    
+
 
 
 def main():
