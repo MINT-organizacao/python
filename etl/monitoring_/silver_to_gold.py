@@ -1,6 +1,6 @@
 import io
 
-from bronze import NOME_DO_BUCKET
+from etl.monitoring_.bronze import NOME_DO_BUCKET
 
 # colunas de cada componente (iguais ao header do escrita.py)
 COLUNAS_CPU = ['cpu_usada_pct', 'quantidade_nucleos', 'frequencia_cpu_ghz', 'processos_cpu']

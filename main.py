@@ -3,9 +3,9 @@ import boto3
 from datetime import datetime
 from dotenv import load_dotenv
 
-from bronze import listar_arquivos, ler_arquivo, validar_arquivo
-from silver import silver
-from gold import gold
+from etl.monitoring_.bronze import listar_arquivos, ler_arquivo, validar_arquivo
+from etl.monitoring_.silver import silver
+from etl.monitoring_.gold import gold
 
 load_dotenv()
 

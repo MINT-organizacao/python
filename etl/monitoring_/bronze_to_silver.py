@@ -1,4 +1,4 @@
-from bronze import NOME_DO_BUCKET
+from etl.monitoring_.bronze import NOME_DO_BUCKET
 
 
 # gold
