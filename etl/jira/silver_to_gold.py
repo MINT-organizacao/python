@@ -71,3 +71,28 @@ def cruzar_dados(chamados, contratos):
 
     return df
 
+
+def calcular_slas(df):
+
+    df["data_abertura"] = pd.to_datetime(
+        df["data_abertura"], format="mixed", utc=True
+    )
+
+    df["data_resolucao"] = pd.to_datetime(
+        df["data_resolucao"], format="mixed", utc=True
+    )
+
+    df["data_inicio"] = pd.to_datetime(df["data_inicio"])
+    df["data_fim"] = pd.to_datetime(df["data_fim"])
+
+    abertura = df["data_abertura"].dt.tz_convert(
+        "America/Sao_Paulo"
+    ).dt.tz_localize(None).dt.normalize()
+
+    df = df[
+        (abertura >= df["data_inicio"]) &
+        (abertura <= df["data_fim"])
+    ].copy()
+
+    return df
+
