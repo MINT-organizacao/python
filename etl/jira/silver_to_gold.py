@@ -20,3 +20,19 @@ s3 = boto3.client("s3")
 SILVER = "bucket-silver/jira/chamados_jira.csv"
 GOLD = "bucket-gold/jira/"
 
+
+def ler_silver():
+    resposta = s3.get_object(
+        Bucket=NOME_BUCKET,
+        Key=SILVER
+    )
+
+    csv = resposta["Body"].read().decode("utf-8")
+
+    df = pd.read_csv(
+        StringIO(csv),
+        sep=";",
+        dtype={"mac": "string"}
+    )
+
+    return df
