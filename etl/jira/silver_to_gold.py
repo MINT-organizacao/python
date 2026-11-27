@@ -111,6 +111,50 @@ def calcular_slas(df):
         df["data_final"] - df["data_abertura"]
 ).dt.total_seconds() / 60
 
+    df["limite"] = pd.to_numeric(df["limite"])
+
+    df["limite_min"] = df["limite"]
+
+    df.loc[df["unidade"] == "horas", "limite_min"] = (
+        df["limite"] * 60
+    )
+
+    df["sla_quebrada"] = df["tempo_realizado_min"] > df["limite_min"]
+
+    df["situacao_sla"] = "Em andamento"
+
+    df.loc[df["resolvido"] & ~df["sla_quebrada"], "situacao_sla"] = "Cumprida"
+
+    df.loc[df["sla_quebrada"], "situacao_sla"] = "Quebrada"
+
+    df["atraso_min"] = df["tempo_realizado_min"] - df["limite_min"]
+
+    df.loc[df["atraso_min"] < 0, "atraso_min"] = 0
+
+    df["atraso_horas"] = df["atraso_min"] / 60
+
+    df["multa_quebra"] = pd.to_numeric(df["multa_quebra"])
+    df["multa_hora"] = pd.to_numeric(df["multa_hora"]).fillna(0)
+
+    # multa fixa
+    df["valor_multa_fixa"] = 0.0
+
+    df.loc[df["sla_quebrada"], "valor_multa_fixa"] = df["multa_quebra"]
+
+    # multa por atraso
+    df["valor_multa_atraso"] = df["atraso_horas"] * df["multa_hora"]
+
+    # prejuízo total
+    df["prejuizo"] = (
+        df["valor_multa_fixa"] + df["valor_multa_atraso"]
+).round(2)
+
     return df
+
+
+
+
+
+
 
 
