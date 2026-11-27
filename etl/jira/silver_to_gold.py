@@ -149,6 +149,10 @@ def calcular_slas(df):
         df["valor_multa_fixa"] + df["valor_multa_atraso"]
 ).round(2)
 
+    df["mes"] = df["data_abertura"].dt.tz_convert(
+    "America/Sao_Paulo"
+).dt.strftime("%Y-%m")
+
     return df
 
 
@@ -182,6 +186,22 @@ def gerar_kpis(df):
         "percentual_cumprimento": round(percentual, 2) if percentual is not None else None,
         "sla_mais_afetada": sla_mais_afetada
     }
+
+
+def gerar_historico(df):
+
+    historico = df.groupby("mes")["prejuizo"].sum()
+
+    historico = historico.reset_index()
+
+    historico = historico.sort_values("mes")
+
+    historico["prejuizo"] = historico["prejuizo"].round(2)
+
+    return historico.to_dict(orient="records")
+
+
+
 
 
 
