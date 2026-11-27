@@ -152,6 +152,38 @@ def calcular_slas(df):
     return df
 
 
+def gerar_kpis(df):
+
+    prejuizo_total = df["prejuizo"].sum() #soma prejuizo total
+
+    cumpridas = len(df[df["situacao_sla"] == "Cumprida"]) #quantas foram cumpridas
+
+    quebradas = len(df[df["situacao_sla"] == "Quebrada"]) #quantas foram quebradas
+
+    em_andamento = len(df[df["situacao_sla"] == "Em andamento"]) #Quantas em andamento
+
+    total_avaliadas = cumpridas + quebradas #total de chamados
+
+    percentual = None
+
+    if total_avaliadas > 0:
+        percentual = (cumpridas / total_avaliadas) * 100 #pega % pra kpi
+
+    sla_mais_afetada = None
+
+    if quebradas > 0:
+        sla_mais_afetada = df[df["sla_quebrada"]]["sla"].value_counts().idxmax()
+
+    return {
+        "prejuizo_total": round(float(prejuizo_total), 2),
+        "slas_cumpridas": cumpridas,
+        "slas_quebradas": quebradas,
+        "slas_em_andamento": em_andamento,
+        "percentual_cumprimento": round(percentual, 2) if percentual is not None else None,
+        "sla_mais_afetada": sla_mais_afetada
+    }
+
+
 
 
 
