@@ -57,3 +57,17 @@ def buscar_contratos():
     conexao.close()
 
     return pd.DataFrame(dados)
+
+
+def cruzar_dados(chamados, contratos):
+
+    chamados["mac"] = chamados["mac"].astype("string").str.strip().str.upper()
+    contratos["mac"] = contratos["mac"].astype("string").str.strip().str.upper()
+
+    chamados = chamados.dropna(subset=["mac"])
+    contratos = contratos.dropna(subset=["mac"])
+
+    df = chamados.merge(contratos, on="mac", how="inner")
+
+    return df
+
