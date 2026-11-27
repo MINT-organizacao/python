@@ -36,3 +36,24 @@ def ler_silver():
     )
 
     return df
+
+
+def buscar_contratos():
+
+    conexao = mysql.connector.connect(
+        host=os.getenv("DB_HOST"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database="db_mint"
+    )
+
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute("select equipamento.mac_address as mac, equipamento.fk_empresa as id_empresa, hospital.id as id_hospital, hospital.nome as hospital, sla_contrato.id as id_contrato, sla_contrato.valor_contrato, sla_contrato.data_inicio, sla_contrato.data_fim, sla_regra.tipo AS sla, sla_regra.limite, sla_regra.unidade, sla_regra.multa_quebra, sla_regra.multa_hora from equipamento join hospital on equipamento.fk_hospital = hospital.id join sla_contrato on sla_contrato.fk_hospital = hospital.id and sla_contrato.fk_empresa = equipamento.fk_empresa join sla_regra on sla_regra.fk_contrato = sla_contrato.id;")
+
+    dados = cursor.fetchall()
+
+    cursor.close()
+    conexao.close()
+
+    return pd.DataFrame(dados)
