@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 from io import StringIO
+import re
 
 # Configurações
 BASE = Path(__file__).resolve().parents[2]
@@ -26,8 +27,15 @@ def tratar_chamado(dados):
 
     mac = None
 
-    if "[" in descricao and "]" in descricao:
-        mac = descricao.split("[")[1].split("]")[0]
+    resultado = re.search(
+        r"\b(?:[0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}\b",
+        descricao
+    )
+
+    if resultado:
+        mac = resultado.group().upper()
+        mac = mac.replace("-", "").replace(":", "")
+        mac = ":".join(mac[i:i+2] for i in range(0, 12, 2))
 
     componente = None
 
