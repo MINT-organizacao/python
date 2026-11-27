@@ -94,5 +94,23 @@ def calcular_slas(df):
         (abertura <= df["data_fim"])
     ].copy()
 
+    # seleciona sla 4 - tewmpo total
+    df = df[df["sla"] == "SLA 4"].copy()
+
+    # data hora atual
+    agora = pd.Timestamp.now(tz="UTC")
+
+    # ve se foi resolvido
+    df["resolvido"] = df["data_resolucao"].notna()
+
+    # se nn tiver data resolucao poe de agr
+    df["data_final"] = df["data_resolucao"].fillna(agora)
+
+    # calcula tempo total
+    df["tempo_realizado_min"] = (
+        df["data_final"] - df["data_abertura"]
+).dt.total_seconds() / 60
+
     return df
+
 
