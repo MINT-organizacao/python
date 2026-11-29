@@ -164,7 +164,7 @@ def gerar_kpis(df):
 
     quebradas = len(df[df["situacao_sla"] == "Quebrada"]) #quantas foram quebradas
 
-    em_andamento = len(df[df["situacao_sla"] == "Em andamento"]) #Quantas em andamento
+    em_andamento = len(df[df["situacao_sla"] == "Em andamento"]) #quantas em andamento
 
     total_avaliadas = cumpridas + quebradas #total de chamados
 
@@ -190,15 +190,55 @@ def gerar_kpis(df):
 
 def gerar_historico(df):
 
-    historico = df.groupby("mes")["prejuizo"].sum()
+    historico = df.groupby("mes")["prejuizo"].sum() #agrupa e soma os prejuizos do mes 
 
-    historico = historico.reset_index()
+    historico = historico.reset_index() #add index 0 1 2 etc
 
-    historico = historico.sort_values("mes")
+    historico = historico.sort_values("mes") #ordena o mes do mais antigo ao mais novo
+ 
+    historico["prejuizo"] = historico["prejuizo"].round(2) #arredonda o valor do prejuizo para duas casas
 
-    historico["prejuizo"] = historico["prejuizo"].round(2)
+    return historico.to_dict(orient="records") #transf em lista de dicionario 
 
-    return historico.to_dict(orient="records")
+
+
+def gerar_previsao(historico):
+
+    if len(historico) < 3: # se nn tiver 3 meses pelo menos, não tem previsão
+        return []
+
+    df = pd.DataFrame(historico) # tranforma o historico em data frame 
+
+    meses = pd.PeriodIndex(df["mes"], freq="M") #PeriodIndex  tranforma os textos em perodo de tempo req="M" fala q é meses 
+
+    x = meses.asi8 - meses.asi8[0] #asi8 atribui um numero a cada mes ex 680 681, ai subtraio o primeiro numero pro index numero dele ser 0 1 etc
+
+    y = df["prejuizo"].values #faz uma lista dos valores de prejuizo
+
+    coeficientes = np.polyfit(x, y, 1) # np.polyfit() retorna uma lista com os dois coeficientes da regressão linear
+
+    a = coeficientes[0]
+    b = coeficientes[1]
+
+    previsoes = [] # lista pra guardar meses futuros e os valor fut
+
+    for i in range(1, 4): #vai de 1 a 3 (prox 3 meses)
+
+        mes_futuro = meses[-1] + i #meses[-1] pega o ultimo item da lista e + i pega os prox 
+
+        x_futuro = x[-1] + i #pega o n° do mes q vamos fzr a regressao
+
+        prejuizo_previsto = a * x_futuro + b #faz o calculo da previsao de cada mes 
+
+        if prejuizo_previsto < 0: #se for negativo vira 0
+            prejuizo_previsto = 0
+
+        previsoes.append({
+            "mes": str(mes_futuro),
+            "prejuizo": round(float(prejuizo_previsto), 2)
+        }) # add na lista os meses da prev e o valor
+
+    return previsoes
 
 
 
