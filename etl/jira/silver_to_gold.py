@@ -242,7 +242,29 @@ def gerar_previsao(historico):
 
 
 
+def gerar_divisao_slas(df):
 
+    prejuizo_total = df["prejuizo"].sum() #soma todos os prejuizos 
+
+    divisao = df.groupby("sla")["prejuizo"].sum() #agrupa por sla e soma o total de cada 
+
+    divisao = divisao.to_frame() #tranform divisao em data frame
+
+    divisao["ocorrencias"] = df.groupby("sla")["sla_quebrada"].sum() #add na coluna ocorrencia quantas vezes cada sla foi quebrada
+
+    divisao = divisao.reset_index() #coloca o index normal do df 0 1 2 etc
+
+
+    if prejuizo_total > 0: # se existe prejuizo
+        divisao["percentual"] = (divisao["prejuizo"] / prejuizo_total) * 100 #pega a % dele do total
+    else:
+        divisao["percentual"] = 0
+
+    divisao["percentual"] = divisao["percentual"].round(2) #arredonda o percentual pra 2 casas
+
+    divisao["prejuizo"] = divisao["prejuizo"].round(2) #arredonda o valor do prejuizo pra 2 c asas
+
+    return divisao.to_dict(orient="records")
 
 
 
