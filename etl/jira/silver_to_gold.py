@@ -198,7 +198,23 @@ def gerar_historico(df):
  
     historico["prejuizo"] = historico["prejuizo"].round(2) #arredonda o valor do prejuizo para duas casas
 
-    return historico.to_dict(orient="records") #transf em lista de dicionario 
+    return historico.to_dict(orient="records") #transf em lista de dicionario
+
+
+
+
+def gerar_prejuizo_hospital(df):
+
+    hospitais = df.groupby(["id_hospital", "hospital"])["prejuizo"].sum() #agrupa os hosp e soma preju de cada um
+
+    hospitais = hospitais.reset_index() #add indice normal 0 1 2 etc
+
+    hospitais = hospitais.sort_values("prejuizo", ascending=False) #ordena do maior para o menor preju
+
+    hospitais["prejuizo"] = hospitais["prejuizo"].round(2) #arredonda 2 casas 
+
+    return hospitais.to_dict(orient="records") 
+
 
 
 
@@ -266,6 +282,30 @@ def gerar_divisao_slas(df):
 
     return divisao.to_dict(orient="records")
 
+
+
+
+def gerar_plano_acao(df):
+    quebradas = df[df["sla_quebrada"] == True] #data frame so com sla quebrada
+    if quebradas.empty:
+        return ["Nenhuma quebra de SLA identificada."]
+
+    hospitais = quebradas.groupby("hospital")["prejuizo"].sum() #agrupa hospital e soma prejuizo de cada um
+    hospital_critico = hospitais.idxmax()#guarda o hospital mais critico
+
+    equipamentos = quebradas.groupby("mac")["prejuizo"].sum() #agrupa os equipamentos
+    equipamento_critico = equipamentos.idxmax() #ve o mais critico
+
+    slas = quebradas["sla"].value_counts() #agrupa e soma preju
+    sla_critica = slas.idxmax() # guarda a mais critica
+
+    plano = [ # guarda na lista plano as mensagens do plano de acao
+        f"Priorizar a análise do hospital {hospital_critico}, que apresenta o maior prejuízo financeiro.",
+        f"Investigar as falhas recorrentes no equipamento {equipamento_critico}.",
+        f"Revisar os processos relacionados à {sla_critica}, que apresenta a maior quantidade de quebras."
+    ]
+
+    return plano
 
 
 
