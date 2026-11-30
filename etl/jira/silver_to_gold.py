@@ -353,6 +353,10 @@ def transformar():
 
     empresas = df["id_empresa"].unique() #retorna os ids das empresas dos chamados
 
+    #pega a data e hora atual
+    agora = pd.Timestamp.now(tz="America/Sao_Paulo")
+    horario = agora.strftime("%Y-%m-%d_%H-%M-%S")
+
 
 
     for empresa in empresas: #varre empreesa por empresa
@@ -377,10 +381,20 @@ def transformar():
             ContentType="application/json"
         )
 
+        #cria o caminho do arquivo historico
+        caminho_historico = GOLD + f"empresa_{empresa}/historico/{horario}.json"
+
+        #salva o arquivo historico no S3
+        s3.put_object(
+            Bucket=NOME_BUCKET,
+            Key=caminho_historico,
+            Body=arquivo_json.encode("utf-8"),
+            ContentType="application/json"
+        )
+
 
 
         print(f"gold da empresa {empresa} gerada")
-
 
 if __name__ == "__main__":
 
