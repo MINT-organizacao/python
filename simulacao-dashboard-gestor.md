@@ -20,7 +20,7 @@ antigos. O que aconteceu foi um cenário de demonstração, não uma correção 
 
 | Arquivo | Função |
 |---|---|
-| `etl/jira/gerar_simulacao.py` | Gera o CSV com `random.seed(42)` (reproduzível) |
+| `etl/jira/bronze_to_silver_ginfra_simulacao.py` | Gera o CSV com `random.seed(42)` (reproduzível) |
 | `bucket-silver/jira/chamados_jira_simulacao.csv` | Chave no S3, separada da Silver real |
 | `bucket-gold/jira/dashboard-gestor/empresa_1.json` | JSON da dashboard, gerado a partir da simulação |
 
