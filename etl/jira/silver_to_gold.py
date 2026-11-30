@@ -4,6 +4,7 @@ import json
 import boto3
 import os
 import mysql.connector
+import time
 
 from pathlib import Path
 from dotenv import load_dotenv
@@ -382,7 +383,16 @@ def transformar():
 
 
 if __name__ == "__main__":
-    transformar()
+
+    while True:
+
+        try:
+            transformar()
+
+        except Exception as erro:
+            print(f"Erro na ETL: {erro}")
+
+        time.sleep(60)
 
 
 
