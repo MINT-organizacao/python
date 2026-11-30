@@ -333,6 +333,58 @@ def alimenta_dashboard(df):
     return dashboard
 
 
+def transformar():
+    chamados = ler_silver()
+    contratos = buscar_contratos()
+
+    if contratos.empty: #se nn tiver chamadp
+        print("nenhum contrato encontrado")
+        return
+
+    df = cruzar_dados(chamados, contratos)
+
+    df = calcular_slas(df)
+    if df.empty:
+        print("nenhum chamado para tratar")
+        return
+
+
+
+    empresas = df["id_empresa"].unique() #retorna os ids das empresas dos chamados
+
+
+
+    for empresa in empresas: #varre empreesa por empresa
+
+        dados_empresa = df[df["id_empresa"] == empresa] #filtra o df para so ter da empresa atual
+
+        dashboard = alimenta_dashboard(dados_empresa)
+
+        arquivo_json = json.dumps( #tranforma em json
+            dashboard,
+            indent=4,
+            ensure_ascii=False,
+            allow_nan=False
+        )
+
+
+        caminho = GOLD + f"empresa_{empresa}/dashboard_sla.json"
+        s3.put_object(
+            Bucket=NOME_BUCKET,
+            Key=caminho,
+            Body=arquivo_json.encode("utf-8"),
+            ContentType="application/json"
+        )
+
+
+
+        print(f"gold da empresa {empresa} gerada")
+
+
+if __name__ == "__main__":
+    transformar()
+
+
 
 
 
