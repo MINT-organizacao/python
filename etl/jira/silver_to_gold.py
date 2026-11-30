@@ -309,6 +309,31 @@ def gerar_plano_acao(df):
 
 
 
+def alimenta_dashboard(df):
+    #chama todas as def
+    kpis = gerar_kpis(df)
+    historico = gerar_historico(df)
+    previsao = gerar_previsao(historico)
+    hospitais = gerar_prejuizo_hospital(df)
+    divisao = gerar_divisao_slas(df)
+    plano = gerar_plano_acao(df)
+
+
+
+    dashboard = {
+        "data_atualizacao": pd.Timestamp.now(tz="UTC").isoformat(), #data e hora que foi gerado
+        "kpis": kpis,
+        "historico_prejuizos": historico,
+        "previsao_prejuizos": previsao,
+        "prejuizo_por_hospital": hospitais,
+        "divisao_slas": divisao,
+        "plano_acao": plano
+    }
+
+    return dashboard
+
+
+
 
 
 
