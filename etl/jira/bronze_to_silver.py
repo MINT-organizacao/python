@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from io import StringIO
 import re
+import time
 
 # Configurações
 BASE = Path(__file__).resolve().parents[2]
@@ -144,4 +145,13 @@ def transformar():
 
 
 if __name__ == "__main__":
-    transformar()
+
+    while True:
+
+        try:
+            transformar()
+
+        except Exception as erro:
+            print(f"erro na Bronze to Silver: {erro}")
+
+        time.sleep(60)
