@@ -22,18 +22,80 @@ SILVER = "bucket-silver/jira/chamados_jira.csv"
 GOLD = "bucket-gold/jira/"
 
 
+SILVER_DEMO = "bucket-silver/jira/dados_simulados.csv"
+
+MODO_DEMO = True
+
+
 def ler_silver():
-    resposta = s3.get_object(
-        Bucket=NOME_BUCKET,
-        Key=SILVER
-    )
 
-    csv = resposta["Body"].read().decode("utf-8")
+    try:
 
-    df = pd.read_csv(
-        StringIO(csv),
-        sep=";",
-        dtype={"mac": "string"}
+        resposta = s3.get_object(
+            Bucket=NOME_BUCKET,
+            Key=SILVER
+        )
+
+        csv = resposta["Body"].read().decode("utf-8")
+
+        df = pd.read_csv(
+            StringIO(csv),
+            sep=";",
+            dtype={"mac": "string"}
+        )
+
+        return df
+
+    except s3.exceptions.NoSuchKey:
+
+        print("Nenhum dado real encontrado.")
+
+        return pd.DataFrame()
+
+
+def ler_simulados():
+
+    try:
+
+        resposta = s3.get_object(
+            Bucket=NOME_BUCKET,
+            Key=SILVER_DEMO
+        )
+
+        csv = resposta["Body"].read().decode("utf-8")
+
+        df = pd.read_csv(
+            StringIO(csv),
+            sep=";",
+            dtype={"mac": "string"}
+        )
+
+        return df
+
+    except s3.exceptions.NoSuchKey:
+
+        print("Nenhum dado simulado encontrado.")
+
+        return pd.DataFrame()
+
+
+def juntar_simulados(df_real):
+
+    df_real = df_real.copy()
+
+    df_real["origem"] = "Real"
+
+    if not MODO_DEMO:
+        return df_real
+
+    df_simulado = ler_simulados()
+
+    if df_simulado.empty:
+        return df_real
+
+    df = pd.concat(
+        [df_real, df_simulado],
+        ignore_index=True
     )
 
     return df
@@ -120,7 +182,10 @@ def calcular_slas(df):
         df["limite"] * 60
     )
 
-    df["sla_quebrada"] = df["tempo_realizado_min"] > df["limite_min"]
+    df["sla_quebrada"] = (
+    df["resolvido"] &
+    (df["tempo_realizado_min"] > df["limite_min"])
+)
 
     df["situacao_sla"] = "Em andamento"
 
@@ -142,8 +207,22 @@ def calcular_slas(df):
 
     df.loc[df["sla_quebrada"], "valor_multa_fixa"] = df["multa_quebra"]
 
-    # multa por atraso
-    df["valor_multa_atraso"] = df["atraso_horas"] * df["multa_hora"]
+# multa por atraso
+    multas = []
+
+    for index, linha in df.iterrows(): #percorre linha por linha do df
+
+        if linha["sla_quebrada"] == True:
+            multa = linha["atraso_horas"] * linha["multa_hora"]
+        else:
+            multa = 0
+
+        multas.append(multa)
+
+    df["valor_multa_atraso"] = multas
+
+    # prejuízo total
+    df["prejuizo"] = (df["valor_multa_fixa"] + df["valor_multa_atraso"]).round(2)
 
     # prejuízo total
     df["prejuizo"] = (
@@ -335,21 +414,28 @@ def alimenta_dashboard(df):
 
 
 def transformar():
+
     chamados = ler_silver()
     contratos = buscar_contratos()
 
-    if contratos.empty: #se nn tiver chamadp
-        print("nenhum contrato encontrado")
-        return
+    if contratos.empty or chamados.empty:
 
-    df = cruzar_dados(chamados, contratos)
+        df = pd.DataFrame()
 
-    df = calcular_slas(df)
+    else:
+
+        df = cruzar_dados(chamados, contratos)
+
+        df = calcular_slas(df)
+
+    # junta os dados reais e simulados
+    df = juntar_simulados(df)
+
     if df.empty:
         print("nenhum chamado para tratar")
         return
 
-
+    df["id_empresa"] = df["id_empresa"].astype(int)
 
     empresas = df["id_empresa"].unique() #retorna os ids das empresas dos chamados
 
@@ -357,13 +443,29 @@ def transformar():
     agora = pd.Timestamp.now(tz="America/Sao_Paulo")
     horario = agora.strftime("%Y-%m-%d_%H-%M-%S")
 
+    for empresa in empresas: #varre empresa por empresa
 
-
-    for empresa in empresas: #varre empreesa por empresa
-
-        dados_empresa = df[df["id_empresa"] == empresa] #filtra o df para so ter da empresa atual
+        dados_empresa = df[df["id_empresa"] == empresa]
 
         dashboard = alimenta_dashboard(dados_empresa)
+
+        # identifica os dados reais e simulados
+        reais = dados_empresa[
+            dados_empresa["origem"] == "Real"
+        ]
+
+        simulados = dados_empresa[
+            dados_empresa["origem"] == "Simulado"
+        ]
+
+        dashboard["dados_simulados"] = not simulados.empty
+
+        dashboard["origem_dados"] = {
+            "registros_reais": len(reais),
+            "registros_simulados": len(simulados),
+            "custo_real": round(float(reais["prejuizo"].sum()), 2),
+            "custo_simulado": round(float(simulados["prejuizo"].sum()), 2)
+        }
 
         arquivo_json = json.dumps( #tranforma em json
             dashboard,
@@ -372,8 +474,8 @@ def transformar():
             allow_nan=False
         )
 
-
         caminho = GOLD + f"empresa_{empresa}/dashboard_sla.json"
+
         s3.put_object(
             Bucket=NOME_BUCKET,
             Key=caminho,
@@ -382,7 +484,13 @@ def transformar():
         )
 
         #cria o caminho do arquivo historico
-        caminho_historico = GOLD + f"empresa_{empresa}/historico/{horario}.json"
+        if dashboard["dados_simulados"]:
+
+            caminho_historico = GOLD + f"empresa_{empresa}/historico_demo/{horario}.json"
+
+        else:
+
+            caminho_historico = GOLD + f"empresa_{empresa}/historico/{horario}.json"
 
         #salva o arquivo historico no S3
         s3.put_object(
@@ -392,9 +500,10 @@ def transformar():
             ContentType="application/json"
         )
 
-
-
         print(f"gold da empresa {empresa} gerada")
+        print("Registros reais:", len(reais))
+        print("Registros simulados:", len(simulados))
+        print("Custo total:", dashboard["kpis"]["prejuizo_total"])
 
 if __name__ == "__main__":
 
