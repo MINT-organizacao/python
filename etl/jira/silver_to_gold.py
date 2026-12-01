@@ -413,6 +413,30 @@ def alimenta_dashboard(df):
     return dashboard
 
 
+def gerar_ultimos_12_meses(df):
+
+    mes_atual = pd.Timestamp.now(tz="America/Sao_Paulo") #pega data atual
+
+    meses = pd.period_range(end=mes_atual, periods=12, freq="M") #gera sequencia dos ultimos 12 meses
+    # end=mes_atual onde a sequencia termina | periods (12 meses) | freq=M de meses
+
+    historico = []
+
+    for mes in meses:
+
+        dados_mes = df[df["mes"] == str(mes)] # filtra o dataframe para só o mes do for | str transforma o mes em texto
+
+        custo = dados_mes["prejuizo"].sum() #soma os prejuizos desse mes
+
+        historico.append({
+            "mes": str(mes),
+            "prejuizo": round(float(custo), 2)
+        }) #add o mes e o custo desse mes em historico
+
+    return historico
+
+
+
 def transformar():
 
     chamados = ler_silver()
