@@ -2,6 +2,7 @@ import pandas as pd
 import random
 import boto3
 import os
+import mysql.connector
 
 from pathlib import Path
 from dotenv import load_dotenv
@@ -17,21 +18,56 @@ SILVER_DEMO = "bucket-silver/jira/dados_simulados.csv"
 
 ID_EMPRESA = 1
 
+def buscar_hospitais():
+
+    conexao = mysql.connector.connect(
+        host=os.getenv("DB_HOST"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database="db_mint"
+    )
+
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT DISTINCT hospital.id, hospital.nome
+        FROM hospital
+        JOIN equipamento
+            ON equipamento.fk_hospital = hospital.id
+        WHERE equipamento.fk_empresa = %s
+    """, (ID_EMPRESA,))
+
+    hospitais = cursor.fetchall()
+
+    for hospital in hospitais:
+
+        cursor.execute("""
+            SELECT mac_address
+            FROM equipamento
+            WHERE fk_hospital = %s
+            AND fk_empresa = %s
+        """, (hospital["id"], ID_EMPRESA))
+
+        equipamentos = cursor.fetchall()
+
+        hospital["equipamentos"] = []
+
+        for equipamento in equipamentos:
+            hospital["equipamentos"].append(
+                equipamento["mac_address"]
+            )
+
+    cursor.close()
+    conexao.close()
+
+    return hospitais
 
 def gerar_dados():
 
-    hospitais = [
-        {"id": 1, "nome": "Hospital Santa Marcelina"},
-        {"id": 2, "nome": "Hospital São Lucas"},
-        {"id": 3, "nome": "Hospital Santa Helena"},
-        {"id": 4, "nome": "Hospital São José"},
-        {"id": 5, "nome": "Hospital Santa Maria"}
-    ]
+    hospitais = buscar_hospitais()
 
-    equipamentos = [
-        "E0:D5:5D:1C:F8:E5",
-        "EC:91:61:8C:2F:07"
-    ]
+    if not hospitais:
+        raise ValueError("Nenhum hospital encontrado para essa empresa.")
 
     slas = [
         "SLA 1",
@@ -118,7 +154,7 @@ def gerar_dados():
                         "id_empresa": ID_EMPRESA,
                         "id_hospital": hospital["id"],
                         "hospital": hospital["nome"],
-                        "mac": random.choice(equipamentos),
+                        "mac": random.choice(hospital["equipamentos"]),
                         "mes": str(mes),
                         "sla": sla,
                         "situacao_sla": "Cumprida",
@@ -150,7 +186,7 @@ def gerar_dados():
                         "id_empresa": ID_EMPRESA,
                         "id_hospital": hospital["id"],
                         "hospital": hospital["nome"],
-                        "mac": random.choice(equipamentos),
+                        "mac": random.choice(hospital["equipamentos"]),
                         "mes": str(mes),
                         "sla": sla,
                         "situacao_sla": "Quebrada",
@@ -168,7 +204,7 @@ def gerar_dados():
                             "id_empresa": ID_EMPRESA,
                             "id_hospital": hospital["id"],
                             "hospital": hospital["nome"],
-                            "mac": random.choice(equipamentos),
+                            "mac": random.choice(hospital["equipamentos"]),
                             "mes": str(mes),
                             "sla": sla,
                             "situacao_sla": "Em andamento",
