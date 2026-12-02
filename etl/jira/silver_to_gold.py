@@ -254,7 +254,7 @@ def gerar_kpis(df):
     sla_mais_afetada = None
 
     if quebradas > 0:
-        sla_mais_afetada = df[df["sla_quebrada"]]["sla"].value_counts().idxmax()
+        sla_mais_afetada = df[df["sla_quebrada"]].groupby("sla")["prejuizo"].sum().idxmax()
 
     return {
         "prejuizo_total": round(float(prejuizo_total), 2),
@@ -374,13 +374,23 @@ def gerar_plano_acao(df):
     equipamentos = quebradas.groupby("mac")["prejuizo"].sum() #agrupa os equipamentos
     equipamento_critico = equipamentos.idxmax() #ve o mais critico
 
-    slas = quebradas["sla"].value_counts() #agrupa e soma preju
+    slas = quebradas.groupby("sla")["prejuizo"].sum()  #agrupa e soma preju
     sla_critica = slas.idxmax() # guarda a mais critica
 
-    plano = [ # guarda na lista plano as mensagens do plano de acao
-        f"Priorizar a análise do hospital {hospital_critico}, que apresenta o maior prejuízo financeiro.",
-        f"Investigar as falhas recorrentes no equipamento {equipamento_critico}.",
-        f"Revisar os processos relacionados à {sla_critica}, que apresenta a maior quantidade de quebras."
+    # mes com maior custo
+    meses = quebradas.groupby("mes")["prejuizo"].sum()
+    mes_critico = meses.idxmax()
+
+    # diferencia a visao geral da individual
+    if df["id_hospital"].nunique() == 1: #ve se do tem um id no df
+        primeira_recomendacao = f"Investigar os custos registrados em {mes_critico}, período com maior impacto financeiro."
+    else:
+        primeira_recomendacao = f"Priorizar a análise do hospital {hospital_critico}, que apresenta o maior custo financeiro."
+
+    plano = [
+        primeira_recomendacao,
+        f"Investigar o equipamento {equipamento_critico}, que apresenta o maior custo por descumprimentos.",
+        f"Revisar os processos relacionados à {sla_critica}, que apresenta o maior impacto financeiro."
     ]
 
     return plano
