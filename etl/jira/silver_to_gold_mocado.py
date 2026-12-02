@@ -81,10 +81,10 @@ def gerar_dados():
     ).strftime("%Y-%m")
 
     meses = pd.period_range(
-        end=mes_atual,
-        periods=6,
-        freq="M"
-    )
+    start="2026-01",
+    end=mes_atual,
+    freq="M"
+)
 
     dados = []
 
