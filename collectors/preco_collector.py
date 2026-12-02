@@ -79,7 +79,9 @@ def atualizar_catalogo():
             try:
                 achado = buscar_menor_preco(termo, float(preco_minimo))
             except Exception as erro:
-                print(f"Erro ao buscar '{termo}', mantendo o preço anterior: {erro}")
+                # não imprime o erro inteiro: o do requests traz a URL com a api_key
+                status = getattr(getattr(erro, "response", None), "status_code", None)
+                print(f"Erro ao buscar '{termo}', mantendo o preço anterior: {type(erro).__name__} {status or ''}")
                 continue
 
             if achado is None:

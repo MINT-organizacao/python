@@ -139,8 +139,9 @@ def atualizar_resumos(hoje):
             dia = hoje - timedelta(days=i)
             caminho = caminho_resumo(id_empresa, dia)
 
-            # dia passado com resumo pronto não muda mais; hoje ainda está acontecendo
-            if dia < hoje and arquivo_existe(caminho):
+            # dia com resumo pronto não muda mais; hoje ainda está acontecendo e ontem
+            # pode ter recebido dados depois da última execução antes da meia-noite
+            if dia < hoje - timedelta(days=1) and arquivo_existe(caminho):
                 continue
 
             partes = []
