@@ -88,41 +88,24 @@ def gerar_dados():
 
     dados = []
 
-    # sorteia o cenario financeiro
-    cenario = random.choice([
-        "Controlado",
-        "Moderado",
-        "Critico",
-        "Muito critico"
-    ])
+    ## cenario financeiro moderado
+    cenario = "Moderado"
+    custo_alvo = random.randint(25001, 50000)
+    fator = random.uniform(0.6, 1.0)
 
-    if cenario == "Controlado":
-        custo_alvo = random.randint(5000, 25000)
-        fator = random.uniform(0.2, 0.5)
+        # criticidade de cada hospital
+    random.shuffle(slas)
 
-    elif cenario == "Moderado":
-        custo_alvo = random.randint(25001, 50000)
-        fator = random.uniform(0.6, 1.0)
+    indice = 0
 
-    elif cenario == "Critico":
-        custo_alvo = random.randint(50001, 80000)
-        fator = random.uniform(1.1, 1.5)
-
-    else:
-        custo_alvo = random.randint(80001, 110000)
-        fator = random.uniform(1.6, 2.5)
-
-    print("Cenario sorteado:", cenario)
-
-    # criticidade de cada hospital
     for hospital in hospitais:
-        hospital["fator"] = random.uniform(0.3, 3.0)
+        hospital["fator"] = random.uniform(0.5, 1.5)
+        hospital["sla_critica"] = slas[indice]
 
-    # criticidade de cada sla
-    fatores_slas = {}
+        indice += 1
 
-    for sla in slas:
-        fatores_slas[sla] = random.uniform(0.3, 3.0)
+        if indice == 4:
+            indice = 0
 
     for mes in meses:
 
@@ -134,7 +117,10 @@ def gerar_dados():
 
             for sla in slas:
 
-                fator_sla = fatores_slas[sla]
+                if sla == hospital["sla_critica"]:
+                    fator_sla = 5
+                else:
+                    fator_sla = 0.5
 
                 cumpridas = random.randint(15, 40)
 
