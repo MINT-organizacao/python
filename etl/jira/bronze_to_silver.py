@@ -17,6 +17,7 @@ s3 = boto3.client("s3")
 
 BRONZE = "bucket-bronze/jira/"
 SILVER = "bucket-silver/jira/chamados_jira.csv"
+SILVER_HISTORICO = "bucket-silver/jira/historico/"
 
 
 def tratar_chamado(dados):
@@ -128,11 +129,11 @@ def transformar():
 
     df = df.drop_duplicates(subset=["id_chamado"])
 
-    # Converte DataFrame em CSV
+    # converte DataFrame em CSV
     csv_buffer = StringIO()
     df.to_csv(csv_buffer, index=False, sep=";")
 
-    # Envia CSV para Silver no S3
+    # envia CSV Silver no S3
     s3.put_object(
         Bucket=NOME_BUCKET,
         Key=SILVER,
@@ -140,7 +141,20 @@ def transformar():
         ContentType="text/csv"
     )
 
+    # guarda o historico da silver
+    agora = pd.Timestamp.now(tz="America/Sao_Paulo")
+    horario = agora.strftime("%Y-%m-%d_%H-%M-%S")
+    caminho_historico = SILVER_HISTORICO + f"{horario}.csv"
+
+    s3.put_object(
+        Bucket=NOME_BUCKET,
+        Key=caminho_historico,
+        Body=csv_buffer.getvalue().encode("utf-8"),
+        ContentType="text/csv"
+    )
+
     print("Silver gerada:", SILVER)
+    print("Historico salvo:", caminho_historico)
     print("Total de chamados:", len(df))
 
 
