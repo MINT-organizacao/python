@@ -138,8 +138,8 @@ def gerar_dia(terminal, dia, inicio):
 
 def main():
     equipamentos = buscar_equipamentos()
-    ontem = date.today() - timedelta(days=1)
-    inicio = ontem - timedelta(days=DIAS - 1)
+    # 90 dias terminando hoje: a mesma janela que o silver_to_gold_finan lê
+    inicio = date.today() - timedelta(days=DIAS - 1)
 
     for terminal in TERMINAIS:
         cadastro = equipamentos[equipamentos["mac"].str.upper() == terminal["mac"]]
