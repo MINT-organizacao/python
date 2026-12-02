@@ -10,11 +10,14 @@
 # =============================================================================
 
 import pandas as pd
+import numpy as np
 import boto3
+import json
+import math
 import os
 import time
 from io import BytesIO
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from dotenv import load_dotenv
 import mysql.connector
@@ -161,3 +164,390 @@ def atualizar_resumos(hoje):
             )
 
             print("Resumo salvo:", caminho)
+
+
+# -----------------------------------------------------------------------------
+# ETAPA 2 - CÁLCULOS DO PAINEL (funções que não acessam a AWS)
+# -----------------------------------------------------------------------------
+
+def vazio(valor):
+    # None, NaN ou ausente
+    return valor is None or (isinstance(valor, float) and math.isnan(valor))
+
+
+def classificar_situacao(pico_cpu, pico_ram):
+    # necessidade = pico + 30% de folga; comparada com 100% do hardware instalado
+    necessidade = max(pico_cpu, pico_ram) * (1 + FOLGA)
+
+    if necessidade < ALERTA:
+        return "Superdimensionado"
+    if necessidade >= 100:
+        return "No limite"
+    return "Adequado"
+
+
+def calcular_ociosa(pico_ram, ram_total_gb, preco_por_gb):
+    if vazio(ram_total_gb) or vazio(preco_por_gb):
+        return None
+
+    necessaria_gb = pico_ram / 100 * (1 + FOLGA) * ram_total_gb
+    necessaria_gb = math.ceil(necessaria_gb / MULTIPLO_RAM_GB) * MULTIPLO_RAM_GB  # pentes de 8 GB
+    ociosa_gb = max(ram_total_gb - necessaria_gb, 0)
+
+    return round(ociosa_gb * preco_por_gb, 2)
+
+
+def serie_semanal(resumos_mac_comp):
+    # maior pico de cada semana, contando as semanas a partir do primeiro dia com dado
+    dias = pd.to_datetime(resumos_mac_comp["dia"])
+    semana = (dias - dias.min()).dt.days // 7
+
+    return resumos_mac_comp.groupby(semana)["pico"].max().sort_index().tolist()
+
+
+def prever_limite(serie, hoje):
+    if serie and serie[-1] >= LIMITE:
+        return True, hoje  # já passou do limite: comprar agora
+
+    if len(serie) < MIN_SEMANAS_REGRESSAO:
+        return False, None  # pouco histórico para prever
+
+    x = np.arange(len(serie))
+    inclinacao, intercepto = np.polyfit(x, serie, 1)  # regressão linear
+
+    if inclinacao <= 0:
+        return False, None  # uso estável ou caindo
+
+    atual = inclinacao * x[-1] + intercepto
+    semanas = (LIMITE - atual) / inclinacao
+
+    if semanas <= 0:
+        return True, hoje
+
+    return False, hoje + timedelta(weeks=float(semanas))
+
+
+def meses_horizonte(hoje):
+    meses = []
+    ano, mes = hoje.year, hoje.month
+
+    for _ in range(HORIZONTE_MESES):
+        meses.append(f"{ano}-{mes:02d}")
+        mes += 1
+        if mes > 12:
+            ano, mes = ano + 1, 1
+
+    return meses
+
+
+def gasto_mensal(compras, hoje):
+    lista = []
+    acumulado = 0.0
+
+    for mes in meses_horizonte(hoje):
+        valor = sum(c["valor"] for c in compras if c["mes"] == mes and not vazio(c["valor"]))
+        acumulado += valor
+        lista.append({"mes": mes, "valor": round(valor, 2), "acumulado": round(acumulado, 2)})
+
+    return lista
+
+
+def demanda_hospital(terminais, ram_essencial, threads_essencial):
+    for terminal in terminais:
+        if vazio(terminal["ram_total_gb"]) or vazio(terminal["cpu_threads"]):
+            return None
+
+    for terminal in terminais:
+        ram_necessaria = terminal["pico"]["ram"] / 100 * (1 + FOLGA) * terminal["ram_total_gb"]
+        threads_necessarias = terminal["pico"]["cpu"] / 100 * (1 + FOLGA) * terminal["cpu_threads"]
+
+        if ram_necessaria > ram_essencial or threads_necessarias > threads_essencial:
+            return "alta"
+
+    return "leve"
+
+
+def numero(valor):
+    # converte para float do Python (o json não aceita numpy) e NaN vira None
+    if vazio(valor):
+        return None
+    return round(float(valor), 2)
+
+
+def item_catalogo(catalogo, configuracao, categoria):
+    # primeira linha do catálogo daquela configuração e categoria (ou None)
+    if catalogo.empty:
+        return None
+
+    linhas = catalogo[(catalogo["configuracao"] == configuracao) & (catalogo["categoria"] == categoria)]
+    if linhas.empty:
+        return None
+
+    return linhas.iloc[0]
+
+
+def montar_configuracao(catalogo, configuracao):
+    if catalogo.empty:
+        return {"itens": [], "total": None}
+
+    linhas = catalogo[catalogo["configuracao"] == configuracao]
+    itens = []
+    for _, linha in linhas.iterrows():
+        itens.append({
+            "categoria": linha["categoria"],
+            "nome": linha["nome"],
+            "preco": numero(linha["preco"]),
+            "loja": None if vazio(linha["loja"]) else linha["loja"],
+            "link": None if vazio(linha["link"]) else linha["link"],
+        })
+
+    precos = [item["preco"] for item in itens]
+    total = None if not precos or None in precos else round(sum(precos), 2)
+
+    return {"itens": itens, "total": total}
+
+
+def montar_painel(resumos, equipamentos, hospitais, catalogo, hoje):
+    avisos = []
+    inicio = hoje - timedelta(days=JANELA_DIAS - 1)
+
+    if resumos.empty:  # primeira execução: ainda não há resumo nenhum
+        resumos = pd.DataFrame(columns=["id_empresa", "id_hospital", "mac", "dia", "componente",
+                                        "pico", "media", "maximo", "ultimo", "amostras"])
+
+    resumos = resumos.copy()
+    resumos["data"] = pd.to_datetime(resumos["dia"]).dt.date
+    resumos = resumos[(resumos["data"] >= inicio) & (resumos["data"] <= hoje)]
+
+    # preços do catálogo (expansões usadas nas compras previstas)
+    expansao_ram = item_catalogo(catalogo, "expansao", "RAM")
+    expansao_disco = item_catalogo(catalogo, "expansao", "Armazenamento")
+    preco_ram = None if expansao_ram is None else numero(expansao_ram["preco"])
+    preco_disco = None if expansao_disco is None else numero(expansao_disco["preco"])
+    preco_por_gb = None if preco_ram is None else preco_ram / float(expansao_ram["capacidade"])
+
+    if catalogo.empty or catalogo["preco"].isna().all():
+        avisos.append("Preços ainda não consultados")
+        precos_consultados_em = None
+    else:
+        precos_consultados_em = pd.to_datetime(catalogo["consultado_em"]).max().strftime("%Y-%m-%d")
+
+    nomes_hospitais = dict(zip(hospitais["id"], hospitais["nome"]))
+    meses = meses_horizonte(hoje)
+    terminais = []
+
+    for _, equipamento in equipamentos.sort_values("id").iterrows():
+        dados = resumos[resumos["mac"].str.upper() == str(equipamento["mac"]).upper()]
+        if dados.empty:
+            continue  # terminal sem coleta na janela
+
+        nome = f"Terminal {int(equipamento['id']):03d}"
+
+        def pico(papel):
+            linhas = dados[dados["componente"] == COMPONENTES[papel]]
+            return None if linhas.empty else numero(linhas["pico"].max())
+
+        def total(papel):
+            linhas = dados[dados["componente"] == COMPONENTES[papel]].sort_values("data")
+            return None if linhas.empty else numero(linhas["ultimo"].iloc[-1])
+
+        picos = {"cpu": pico("cpu_pct"), "ram": pico("ram_pct"), "disco": pico("disco_pct")}
+        ram_total = total("ram_total_gb")
+        if ram_total is None:
+            avisos.append(f"{nome} sem RAM total coletada")
+
+        situacao = None
+        if picos["cpu"] is None or picos["ram"] is None:
+            avisos.append(f"{nome} sem CPU ou RAM coletada")
+        else:
+            situacao = classificar_situacao(picos["cpu"], picos["ram"])
+
+        ociosa = None
+        if situacao == "Superdimensionado":
+            ociosa = calcular_ociosa(picos["ram"], ram_total, preco_por_gb)
+        elif situacao is not None:
+            ociosa = 0.0
+
+        # compras previstas por regressão
+        compras = []
+        for papel, categoria, item, valor in [
+            ("ram_pct", "RAM", None if expansao_ram is None else expansao_ram["nome"], preco_ram),
+            ("disco_pct", "Armazenamento", None if expansao_disco is None else expansao_disco["nome"], preco_disco),
+            ("cpu_pct", "CPU", "CPU no limite · avaliar Plus", None),
+        ]:
+            linhas = dados[dados["componente"] == COMPONENTES[papel]]
+            if linhas.empty:
+                continue
+
+            agora, data = prever_limite(serie_semanal(linhas), hoje)
+            if data is None:
+                continue
+
+            mes = f"{data:%Y-%m}"
+            compras.append({
+                "categoria": categoria,
+                "item": item,
+                "quando": mes,
+                "mes": mes,
+                "agora": agora,
+                "valor": valor if categoria != "CPU" else None,
+                "no_horizonte": mes in meses,
+            })
+
+        compras.sort(key=lambda c: (not c["agora"], c["mes"]))
+
+        terminais.append({
+            "id": int(equipamento["id"]),
+            "nome": nome,
+            "mac": equipamento["mac"],
+            "id_hospital": int(equipamento["id_hospital"]),
+            "hospital": nomes_hospitais.get(equipamento["id_hospital"]),
+            "cpu_threads": total("cpu_threads"),
+            "ram_total_gb": ram_total,
+            "disco_total_gb": total("disco_total_gb"),
+            "pico": picos,
+            "situacao": situacao,
+            "ociosa": ociosa,
+            "proxima_acao": compras[0] if compras else None,
+            "compras": compras,
+        })
+
+    # compras dentro dos 6 meses, com preço, entram no gasto
+    compras_horizonte = []
+    for terminal in terminais:
+        for compra in terminal["compras"]:
+            if compra["no_horizonte"] and not vazio(compra["valor"]):
+                compras_horizonte.append(dict(compra, id_hospital=terminal["id_hospital"]))
+
+    sem_precos = preco_ram is None or preco_disco is None
+
+    gasto_por_hospital = []
+    for id_hospital in sorted({c["id_hospital"] for c in compras_horizonte}):
+        do_hospital = [c for c in compras_horizonte if c["id_hospital"] == id_hospital]
+        por_categoria = {}
+        for compra in do_hospital:
+            por_categoria[compra["categoria"]] = round(por_categoria.get(compra["categoria"], 0) + compra["valor"], 2)
+        gasto_por_hospital.append({
+            "id_hospital": int(id_hospital),
+            "hospital": nomes_hospitais.get(id_hospital),
+            "valor": round(sum(c["valor"] for c in do_hospital), 2),
+            "por_categoria": por_categoria,
+        })
+
+    # hospitais e demanda (leve cabe no Apolo D Essencial)
+    ram_essencial = item_catalogo(catalogo, "essencial", "RAM")
+    cpu_essencial = item_catalogo(catalogo, "essencial", "CPU")
+    hospitais_painel = []
+    for id_hospital in sorted({t["id_hospital"] for t in terminais}):
+        do_hospital = [t for t in terminais if t["id_hospital"] == id_hospital]
+        rams = [t["ram_total_gb"] for t in do_hospital if t["ram_total_gb"] is not None]
+        uso_ram = resumos[(resumos["id_hospital"] == id_hospital) & (resumos["componente"] == COMPONENTES["ram_pct"])]["media"]
+
+        demanda = None
+        if ram_essencial is not None and cpu_essencial is not None:
+            demanda = demanda_hospital(do_hospital, float(ram_essencial["capacidade"]), float(cpu_essencial["capacidade"]))
+
+        hospitais_painel.append({
+            "id": int(id_hospital),
+            "nome": nomes_hospitais.get(id_hospital),
+            "terminais": len(do_hospital),
+            "ram_media_gb": round(sum(rams) / len(rams), 1) if rams else None,
+            "uso_ram_medio": numero(uso_ram.mean()) if not uso_ram.empty else None,
+            "demanda": demanda,
+        })
+
+    essencial = montar_configuracao(catalogo, "essencial")
+    plus = montar_configuracao(catalogo, "plus")
+    economia = None
+    if essencial["total"] is not None and plus["total"] is not None:
+        economia = round(plus["total"] - essencial["total"], 2)
+
+    ociosas = [t["ociosa"] for t in terminais if t["situacao"] == "Superdimensionado"]
+    ociosa_total = None if preco_por_gb is None else round(sum(o for o in ociosas if o is not None), 2)
+
+    mensal = [] if sem_precos else gasto_mensal(compras_horizonte, hoje)
+
+    return {
+        "gerado_em": datetime.now().isoformat(timespec="seconds"),
+        "dias_base": int(resumos["dia"].nunique()),
+        "precos_consultados_em": precos_consultados_em,
+        "kpis": {
+            "terminais": len(terminais),
+            "superdimensionados": sum(t["situacao"] == "Superdimensionado" for t in terminais),
+            "adequados": sum(t["situacao"] == "Adequado" for t in terminais),
+            "no_limite": sum(t["situacao"] == "No limite" for t in terminais),
+            "ociosa_total": ociosa_total,
+            "gasto_6_meses": None if sem_precos else round(sum(m["valor"] for m in mensal), 2),
+        },
+        "terminais": terminais,
+        "gasto_mensal": mensal,
+        "gasto_por_hospital": gasto_por_hospital,
+        "hospitais": hospitais_painel,
+        "configuracoes": {"essencial": essencial, "plus": plus, "economia_por_terminal": economia},
+        "avisos": avisos,
+    }
+
+
+# -----------------------------------------------------------------------------
+# ETAPA 2 - LEITURA E GRAVAÇÃO
+# -----------------------------------------------------------------------------
+
+def ler_resumos(id_empresa, hoje):
+    partes = []
+
+    for i in range(JANELA_DIAS):
+        caminho = caminho_resumo(id_empresa, hoje - timedelta(days=i))
+        if arquivo_existe(caminho):
+            partes.append(ler_arquivo_silver(caminho))  # mesmo leitor de CSV com ";"
+
+    if not partes:
+        return pd.DataFrame()
+
+    return pd.concat(partes, ignore_index=True)
+
+
+def buscar_hospitais():
+    conexao = conectar_banco()
+
+    try:
+        cursor = conexao.cursor(dictionary=True)
+        cursor.execute("select id, nome from hospital")
+        hospitais = cursor.fetchall()
+        cursor.close()
+
+        return pd.DataFrame(hospitais, columns=["id", "nome"])
+
+    finally:
+        conexao.close()
+
+
+def buscar_catalogo():
+    conexao = conectar_banco()
+
+    try:
+        cursor = conexao.cursor(dictionary=True)
+        cursor.execute("select configuracao, categoria, nome, capacidade, preco, loja, link, consultado_em from catalogo_componente")
+        catalogo = cursor.fetchall()
+        cursor.close()
+
+        return pd.DataFrame(catalogo)
+
+    except mysql.connector.Error as erro:
+        print("Catálogo de preços indisponível:", erro)  # tabela ainda não criada
+        return pd.DataFrame()
+
+    finally:
+        conexao.close()
+
+
+def salvar_painel(id_empresa, painel):
+    caminho = f"{GOLD_PAINEL}/empresa_{id_empresa}.json"
+
+    s3.put_object(
+        Bucket=NOME_BUCKET,
+        Key=caminho,
+        Body=json.dumps(painel, ensure_ascii=False, indent=4).encode("utf-8"),
+        ContentType="application/json"
+    )
+
+    print("Painel salvo:", caminho)
