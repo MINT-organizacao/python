@@ -221,13 +221,11 @@ def calcular_slas(df):
 
     df["valor_multa_atraso"] = multas
 
-    # prejuízo total
-    df["prejuizo"] = (df["valor_multa_fixa"] + df["valor_multa_atraso"]).round(2)
 
     # prejuízo total
     df["prejuizo"] = (
         df["valor_multa_fixa"] + df["valor_multa_atraso"]
-).round(2)
+        ).round(2)
 
     df["mes"] = df["data_abertura"].dt.tz_convert(
     "America/Sao_Paulo"
@@ -436,6 +434,24 @@ def gerar_ultimos_12_meses(df):
     return historico
 
 
+def gerar_dados_hospitais(df):
+
+    hospitais = df["id_hospital"].unique() #pega os ids dos hospitais
+
+    dados_hospitais = []
+
+    for hospital in hospitais:
+
+        dados = df[df["id_hospital"] == hospital] #filtra o df para so o hosp do for
+        dashboard = alimenta_dashboard(dados) 
+        dashboard["id_hospital"] = int(hospital)
+        dashboard["hospital"] = dados["hospital"].iloc[0] #iloc[0] pega o valor da primeira posição da coluna.
+        dashboard["ultimos_12_meses"] = gerar_ultimos_12_meses(dados)
+        dados_hospitais.append(dashboard)
+
+    return dados_hospitais
+
+
 
 def transformar():
 
@@ -472,6 +488,8 @@ def transformar():
         dados_empresa = df[df["id_empresa"] == empresa]
 
         dashboard = alimenta_dashboard(dados_empresa)
+
+        dashboard["dados_hospitais"] = gerar_dados_hospitais(dados_empresa)
 
         # identifica os dados reais e simulados
         reais = dados_empresa[
