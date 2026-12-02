@@ -551,3 +551,41 @@ def salvar_painel(id_empresa, painel):
     )
 
     print("Painel salvo:", caminho)
+
+
+# -----------------------------------------------------------------------------
+# EXECUÇÃO
+# -----------------------------------------------------------------------------
+
+def executar_financeiro(hoje):
+    atualizar_resumos(hoje)
+
+    equipamentos = buscar_equipamentos()
+    hospitais = buscar_hospitais()
+    catalogo = buscar_catalogo()
+
+    for id_empresa, terminais in equipamentos.groupby("id_empresa"):
+        resumos = ler_resumos(id_empresa, hoje)
+        painel = montar_painel(resumos, terminais, hospitais, catalogo, hoje)
+        salvar_painel(id_empresa, painel)
+
+
+def iniciar_financeiro():
+    while True:  # roda de hora em hora
+        try:
+            print("Iniciando Silver to Gold financeiro...")
+            executar_financeiro(date.today())
+            print("Silver to Gold financeiro finalizado!")
+            time.sleep(3600)
+
+        except KeyboardInterrupt:  # ctrl + c encerra
+            print("Silver to Gold financeiro encerrado")
+            break
+
+        except Exception as erro:
+            print(f"erro no Silver to Gold financeiro: {erro}")
+            time.sleep(3600)
+
+
+if __name__ == "__main__":
+    iniciar_financeiro()
