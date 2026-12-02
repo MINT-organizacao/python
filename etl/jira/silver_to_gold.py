@@ -298,6 +298,8 @@ def gerar_prejuizo_hospital(df):
 
 def gerar_previsao(historico):
 
+    historico = historico[-6:]
+
     if len(historico) < 3: # se nn tiver 3 meses pelo menos, não tem previsão
         return []
 
