@@ -39,40 +39,6 @@ def buscar_id_empresa(mac_address):
              cursor.close()
              conexao.close()
      return id_empresa
-# def buscar_id_empresa(mac_address):
-#     id_empresa = 1
-
-#     try:
-#         conexao = mysql.connector.connect(
-#             host=os.getenv("DB_HOST"),
-#             user=os.getenv("DB_USER"),
-#             password=os.getenv("DB_PASSWORD"),
-#             database=os.getenv("DB_DATABASE"),
-#             port=os.getenv("DB_PORT")
-#         )
-
-#         cursor = conexao.cursor()
-
-#         query = "SELECT fk_empresa FROM equipamento WHERE LOWER(mac_address) = %s LIMIT 1"
-
-#         cursor.execute(query, (mac_address.lower(),))
-
-#         resultado = cursor.fetchone()
-
-#         if resultado:
-#             id_empresa = resultado[0]  
-
-#     except mysql.connector.Error as erro:
-#         # MUDANÇA AQUI: imprimir o erro real
-#         print(f"Erro no MySQL: {erro}") 
-#         id_empresa = "Erro na Busca"
-
-#     finally:
-#         if 'conexao' in locals() and conexao.is_connected():
-#             cursor.close()
-#             conexao.close()
-
-#     return id_empresa
 
 def buscar_componentes(mac_address, id_empresa):
     componentes = [] 
