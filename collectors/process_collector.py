@@ -22,6 +22,7 @@ while True:
                 user=os.getenv("DB_USER"),
                 password=os.getenv("DB_PASSWORD"),
                 database=os.getenv("DB_DATABASE"),
+                port = os.getenv("DB_PORT")
             )
 
             cursor = conexao.cursor()
@@ -134,18 +135,10 @@ while True:
     mes = data_atual.strftime("%m")  
     dia = data_atual.strftime("%d")  
     nome = "processos-bronze"
-    
+    mac_formatado = mac_atual.replace(":", "-").upper()
     prefixo_s3 = f"{nome}/{ano}/{mes}/{dia}"
-    nome_arquivo = f"{id_empresa}-{mac_atual}-{hora}.csv"
+    nome_arquivo = f"{id_empresa}-{mac_formatado}-{hora}.csv"
     caminho_s3 = f"{prefixo_s3}/{nome_arquivo}"
-    diretorio_local = "./csv"
-    caminho_local = f"{diretorio_local}/{nome_arquivo}"
-    
-    if not os.path.exists(diretorio_local):
-        os.makedirs(diretorio_local)
-    
-    dados.to_csv(caminho_local, sep=";", index=False, header=True)
-    print(f"salvo local: {caminho_local}")
     
     try:
         print(f"upload no caminho:{caminho_s3}")
@@ -158,10 +151,11 @@ while True:
             region_name=os.getenv("AWS_DEFAULT_REGION")
         )
     
-        s3_client.upload_file(
-            Filename=caminho_local,
+        csv_buffer = dados.to_csv(sep=";", index=False, header=True)    
+        s3_client.put_object(
             Bucket=NOME_BUCKET,
             Key=caminho_s3,
+            Body=csv_buffer.encode('utf-8')
         )
     
         print(
@@ -171,4 +165,4 @@ while True:
     except Exception as e:
         print(f"erro ao enviar arquivo: {e}")
 
-    time.sleep(300)
+    time.sleep(60)
