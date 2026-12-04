@@ -14,13 +14,11 @@ load_dotenv()
 NOME_BUCKET = os.getenv("NOME_BUCKET")
 s3 = boto3.client("s3")
 
-INTERVALO_EXECUCAO = 300   # 5 minutos
-JANELA_PROJECAO = 5        # 5 horas à frente
+INTERVALO_EXECUCAO = 300   
+JANELA_PROJECAO = 5        
 
 
-# =========================================================
 # MAPEAMENTO DINÂMICO (lido do banco)
-# =========================================================
 def conectar_banco():
     return mysql.connector.connect(
         host=os.getenv("DB_HOST"),
@@ -47,10 +45,9 @@ def buscar_componentes_visiveis():
 
     resultado = []
     for row in linhas:
-        # Agora usamos o identificador do banco direto, pois o Silver já está com esse nome
         resultado.append({
             "nome_banco": row["identificador"],
-            "nome_silver": row["identificador"], # <--- MUDANÇA AQUI
+            "nome_silver": row["identificador"],
             "nome_amigavel": row["nome"]
         })
 
@@ -84,9 +81,7 @@ def listar_todos_terminais():
         conexao.close()
 
 
-# =========================================================
 # LEITURA DO SILVER
-# =========================================================
 def listar_silver_do_dia(empresa, hospital, mac, data_str):
     """data_str no formato 'AAAA/MM/DD'."""
     prefixo = (
@@ -113,9 +108,7 @@ def ler_csvs_silver(keys):
     return pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
 
 
-# =========================================================
 # AGREGAÇÃO (MINUTO A MINUTO)
-# =========================================================
 def agregar_por_minuto(df, componente_silver):
     """
     Junta as ~5 amostras de cada minuto em 1 ponto (média).
@@ -144,9 +137,7 @@ def agregar_por_minuto(df, componente_silver):
     return timestamps, valores
 
 
-# =========================================================
 # PROJEÇÃO (regressão em cima das horas)
-# =========================================================
 def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
     """
     Agrupa os minutos em horas (média) e faz regressão linear.
@@ -157,7 +148,6 @@ def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
     - 1 hora de histórico: não dá para projetar reta, repete o último valor com faixa ±2.
     - 2+ horas de histórico: regressão linear normal.
     """
-    # ---------- Limpeza defensiva ----------
     pares = [
         (ts, v) for ts, v in zip(timestamps_minutos, uso_real_minutos)
         if v is not None
@@ -165,7 +155,6 @@ def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
     ]
 
     if len(pares) < 2:
-        # Sem dados suficientes: repete o último valor válido (ou 0)
         ultimo = float(pares[-1][1]) if pares else 0.0
         ultimo_ts = pd.to_datetime(pares[-1][0]) if pares else pd.Timestamp.now()
         return {
@@ -181,7 +170,6 @@ def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
     timestamps_limpos = [p[0] for p in pares]
     valores_limpos = [p[1] for p in pares]
 
-    # ---------- Agregação por hora ----------
     df = pd.DataFrame({
         "ts": pd.to_datetime(timestamps_limpos),
         "valor": valores_limpos,
@@ -189,9 +177,7 @@ def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
     df["hora"] = df["ts"].dt.floor("h")
     media_hora = df.groupby("hora")["valor"].mean().sort_index()
 
-    # ---------- Verifica se há horas suficientes para regressão ----------
     if len(media_hora) < 2:
-        # Só 1 hora de histórico: não dá para projetar reta
         ultimo = float(valores_limpos[-1])
         ultimo_ts = pd.to_datetime(timestamps_limpos[-1])
         return {
@@ -207,7 +193,6 @@ def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
     x = np.arange(len(media_hora))
     y = media_hora.values.astype(float)
 
-    # ---------- Regressão linear ----------
     coef = np.polyfit(x, y, 1)
     x_futuro = np.arange(len(media_hora), len(media_hora) + janela_horas)
     proj = np.polyval(coef, x_futuro)
@@ -229,15 +214,13 @@ def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
     }
 
 
-# =========================================================
 # PAYLOAD / SALVAMENTO NO GOLD
-# =========================================================
 
 def montar_payload(mac, componente_id, componente_nome, data_str, timestamps, uso_real, proj_dados):
     return {
         "terminal": mac,
-        "componente": componente_id,        # "memoria_usada_pct"
-        "componenteNome": componente_nome,  # "RAM usada"
+        "componente": componente_id,        
+        "componenteNome": componente_nome,  
         "data": data_str,
         "horaAtual": timestamps[-1],
 
@@ -255,7 +238,7 @@ def montar_payload(mac, componente_id, componente_nome, data_str, timestamps, us
 
 def salvar_gold(payload, empresa, hospital, mac, data_str, componente_id):
     key = (
-        f"bucket-gold/empresa_{empresa}/hospital_{hospital}/"
+        f"bucket-gold/gestor/empresa_{empresa}/hospital_{hospital}/"
         f"{mac.replace(':', '-')}/{data_str}/{componente_id}.json"
     )
     s3.put_object(
@@ -267,9 +250,6 @@ def salvar_gold(payload, empresa, hospital, mac, data_str, componente_id):
     print(f"Salvo: {key}")
 
 
-# =========================================================
-# ORQUESTRAÇÃO
-# =========================================================
 def processar_terminal(empresa, hospital, mac, data_str, componentes_visiveis):
     keys = listar_silver_do_dia(empresa, hospital, mac, data_str)
     if not keys:
@@ -285,26 +265,22 @@ def processar_terminal(empresa, hospital, mac, data_str, componentes_visiveis):
         nome_silver = comp["nome_silver"]
         nome_amigavel = comp["nome_amigavel"]
 
-        # 1. Busca os dados no CSV usando o nome ANTIGO (ram_percent)
         timestamps, uso_real = agregar_por_minuto(df, nome_silver)
         
         if not uso_real:
             print(f"[{mac}] Sem dados para {nome_banco} (tentou buscar como {nome_silver})")
             continue
 
-        # 2. Calcula a projeção
         proj = calcular_projecao(timestamps, uso_real, JANELA_PROJECAO)
         
-        # 3. Monta o payload com o nome NOVO do banco
         payload = montar_payload(
             mac, 
-            nome_banco,       # O JSON terá "componente": "memoria_usada_pct"
+            nome_banco,       
             nome_amigavel, 
             data_str,
             timestamps, uso_real, proj,
         )
         
-        # 4. Salva no S3 com o nome NOVO (memoria_usada_pct.json)
         salvar_gold(payload, empresa, hospital, mac, data_str, nome_banco)
 def iniciar():
     while True:
