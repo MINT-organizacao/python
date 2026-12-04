@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from io import StringIO
 import re
+import time
 
 # Configurações
 BASE = Path(__file__).resolve().parents[2]
@@ -16,6 +17,7 @@ s3 = boto3.client("s3")
 
 BRONZE = "bucket-bronze/jira/"
 SILVER = "bucket-silver/jira/chamados_jira.csv"
+SILVER_HISTORICO = "bucket-silver/jira/historico/"
 
 
 def tratar_chamado(dados):
@@ -127,11 +129,11 @@ def transformar():
 
     df = df.drop_duplicates(subset=["id_chamado"])
 
-    # Converte DataFrame em CSV
+    # converte DataFrame em CSV
     csv_buffer = StringIO()
     df.to_csv(csv_buffer, index=False, sep=";")
 
-    # Envia CSV para Silver no S3
+    # envia CSV Silver no S3
     s3.put_object(
         Bucket=NOME_BUCKET,
         Key=SILVER,
@@ -139,9 +141,31 @@ def transformar():
         ContentType="text/csv"
     )
 
+    # guarda o historico da silver
+    agora = pd.Timestamp.now(tz="America/Sao_Paulo")
+    horario = agora.strftime("%Y-%m-%d_%H-%M-%S")
+    caminho_historico = SILVER_HISTORICO + f"{horario}.csv"
+
+    s3.put_object(
+        Bucket=NOME_BUCKET,
+        Key=caminho_historico,
+        Body=csv_buffer.getvalue().encode("utf-8"),
+        ContentType="text/csv"
+    )
+
     print("Silver gerada:", SILVER)
+    print("Historico salvo:", caminho_historico)
     print("Total de chamados:", len(df))
 
 
 if __name__ == "__main__":
-    transformar()
+
+    while True:
+
+        try:
+            transformar()
+
+        except Exception as erro:
+            print(f"erro na Bronze to Silver: {erro}")
+
+        time.sleep(60)
