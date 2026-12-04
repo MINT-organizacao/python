@@ -6,8 +6,9 @@ import math
 import os
 import time
 from io import BytesIO
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote_plus
 from dotenv import load_dotenv
 import mysql.connector
 
@@ -42,6 +43,7 @@ COMPONENTES = {
 def conectar_banco():
     conexao = mysql.connector.connect(
         host=os.getenv("DB_HOST"),
+        port=int(os.getenv("DB_PORT", 3306)),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
         database=os.getenv("DB_DATABASE")
@@ -121,27 +123,32 @@ def atualizar_resumos(hoje):
             if dia < hoje - timedelta(days=1) and arquivo_existe(caminho):
                 continue
 
-            partes = []
-            for _, terminal in terminais.iterrows():
-                prefixo = prefixo_dia(PREFIXO_SILVER, id_empresa, terminal["id_hospital"], terminal["mac"], dia)
+            resumir_dia_empresa(id_empresa, terminais, dia)
 
-                for pagina in s3.get_paginator("list_objects_v2").paginate(Bucket=NOME_BUCKET, Prefix=prefixo):
-                    for objeto in pagina.get("Contents", []):
-                        if objeto["Key"].endswith(".csv"):
-                            partes.append(ler_arquivo_silver(objeto["Key"]))
 
-            if not partes:
-                continue
+def resumir_dia_empresa(id_empresa, terminais, dia):
+    partes = []
+    for _, terminal in terminais.iterrows():
+        prefixo = prefixo_dia(PREFIXO_SILVER, id_empresa, terminal["id_hospital"], terminal["mac"], dia)
 
-            resumo = resumir_dia(pd.concat(partes, ignore_index=True))
+        for pagina in s3.get_paginator("list_objects_v2").paginate(Bucket=NOME_BUCKET, Prefix=prefixo):
+            for objeto in pagina.get("Contents", []):
+                if objeto["Key"].endswith(".csv"):
+                    partes.append(ler_arquivo_silver(objeto["Key"]))
 
-            s3.put_object(
-                Bucket=NOME_BUCKET,
-                Key=caminho,
-                Body=resumo.to_csv(index=False, sep=";").encode("utf-8")
-            )
+    if not partes:
+        return
 
-            print("Resumo salvo:", caminho)
+    resumo = resumir_dia(pd.concat(partes, ignore_index=True))
+    caminho = caminho_resumo(id_empresa, dia)
+
+    s3.put_object(
+        Bucket=NOME_BUCKET,
+        Key=caminho,
+        Body=resumo.to_csv(index=False, sep=";").encode("utf-8")
+    )
+
+    print("Resumo salvo:", caminho)
 
 
 def vazio(valor):
@@ -561,6 +568,49 @@ def executar_financeiro(hoje):
         resumos = ler_resumos(id_empresa, hoje)
         painel = montar_painel(resumos, terminais, hospitais, catalogo, hoje)
         salvar_painel(id_empresa, painel)
+
+
+def ler_chave_silver(chave):
+    if not chave.startswith(PREFIXO_SILVER):
+        return None
+
+    partes = chave[len(PREFIXO_SILVER):].split("/")
+
+    try:
+        id_empresa = int(partes[0].replace("empresa_", ""))
+        dia = date(int(partes[3]), int(partes[4]), int(partes[5]))
+    except (IndexError, ValueError):
+        return None
+
+    return id_empresa, dia
+
+
+def lambda_handler(event, context):
+    alterados = set()
+    for registro in event.get("Records", []):
+        achado = ler_chave_silver(unquote_plus(registro["s3"]["object"]["key"]))
+        if achado is not None:
+            alterados.add(achado)
+
+    if not alterados:
+        return {"statusCode": 200, "body": "Nenhum arquivo do silver no evento"}
+
+    hoje = datetime.now(timezone(timedelta(hours=-3))).date()
+    equipamentos = buscar_equipamentos()
+    hospitais = buscar_hospitais()
+    catalogo = buscar_catalogo()
+
+    for id_empresa, dia in sorted(alterados):
+        terminais = equipamentos[equipamentos["id_empresa"] == id_empresa]
+        resumir_dia_empresa(id_empresa, terminais, dia)
+
+    for id_empresa in sorted({id_empresa for id_empresa, _ in alterados}):
+        terminais = equipamentos[equipamentos["id_empresa"] == id_empresa]
+        resumos = ler_resumos(id_empresa, hoje)
+        painel = montar_painel(resumos, terminais, hospitais, catalogo, hoje)
+        salvar_painel(id_empresa, painel)
+
+    return {"statusCode": 200, "body": f"{len(alterados)} dia(s) atualizado(s)"}
 
 
 def iniciar_financeiro():
