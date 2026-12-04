@@ -32,7 +32,7 @@ def listar_todos_terminais():
         conexao.close()
 
 def listar_processos_bronze(mac, data_str):
-    prefixo = f"processos-bronze/{data_str}/"
+    prefixo = f"bucket-bronze/processos/{data_str}/"
     paginador = s3.get_paginator("list_objects_v2")
     arquivos = []
     for pagina in paginador.paginate(Bucket=NOME_BUCKET, Prefix=prefixo):
@@ -55,7 +55,7 @@ def ler_e_limpar_processos(mac, data_str):
     
     df = pd.concat(dfs, ignore_index=True)
 
-    # Limpeza das porcentagens (ex: "12.5%" -> 12.5)
+
     df["memoria_usada_pct"] = df["memoria_usada_pct"].astype(str).str.replace("%", "").astype(float)
     df["cpu_usada_pct"] = df["cpu_usada_pct"].astype(str).str.replace("%", "").astype(float)
     
@@ -64,9 +64,8 @@ def ler_e_limpar_processos(mac, data_str):
     
     return df
 
-# =========================================================
 # GRÁFICO DE PROCESSOS (AREA EMPILHADA)
-# =========================================================
+
 def processar_gold_processos(empresa, hospital, mac, data_str):
     df = ler_e_limpar_processos(mac, data_str)
     if df.empty:
@@ -95,21 +94,16 @@ def processar_gold_processos(empresa, hospital, mac, data_str):
         "series": series
     }
 
-    key_gold = f"bucket-gold/empresa_{empresa}/hospital_{hospital}/{mac.replace(':', '-')}/{data_str}/processos.json"
+    key_gold = f"bucket-gold/gestor/empresa_{empresa}/hospital_{hospital}/{mac.replace(':', '-')}/{data_str}/processos.json"
     s3.put_object(Bucket=NOME_BUCKET, Key=key_gold, Body=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"), ContentType="application/json")
     print(f"Salvo Gold (Gráfico): {key_gold}")
 
-# =========================================================
 # ALERTAS (LÓGICA DE AGRUPAMENTO)
-# =========================================================
 def processar_gold_alertas(empresa, hospital, mac, data_str):
     df = ler_e_limpar_processos(mac, data_str)
     if df.empty:
         return
 
-    # 1. Filtrar apenas o que é anormal (Travado ou Uso > 90%)
-    # Consideramos "anormal" se o status não for 'running' OU se cpu > 90 OU memória > 90
-    # Apenas zombie ou stopped são status de travamento real
     condicao_anormal = (
         (df["status"].isin(["zombie", "stopped"])) | 
         (df["cpu_usada_pct"] >= 90) | 
@@ -118,17 +112,14 @@ def processar_gold_alertas(empresa, hospital, mac, data_str):
     df_alertas = df[condicao_anormal].copy()
 
     if df_alertas.empty:
-        # Se não tem alerta, salvamos um JSON vazio para o front saber que está tudo bem
         payload = {"terminal": mac, "data": data_str, "alertas": []}
-        key_gold = f"bucket-gold/empresa_{empresa}/hospital_{hospital}/{mac.replace(':', '-')}/{data_str}/processos_alertas.json"
+        key_gold = f"bucket-gold/gestor/empresa_{empresa}/hospital_{hospital}/{mac.replace(':', '-')}/{data_str}/processos_alertas.json"
         s3.put_object(Bucket=NOME_BUCKET, Key=key_gold, Body=json.dumps(payload, ensure_ascii=False).encode("utf-8"), ContentType="application/json")
         print(f"Salvo Gold (Alertas Vazios): {key_gold}")
         return
 
-    # 2. Ordenar por processo e horário
     df_alertas = df_alertas.sort_values(by=["nome_processo", "horario"])
 
-    # 3. Criar a lógica de agrupamento (Agrupamento por Interrupção)
     alertas_finais = []
     processo_atual = None
     ultimo_horario = None
@@ -137,7 +128,6 @@ def processar_gold_alertas(empresa, hospital, mac, data_str):
         proc = row["nome_processo"]
         horario = row["horario"]
         
-        # Definição do motivo
         motivo = ""
         if row["status"] in ["zombie", "stopped"]:
             motivo = f"Processo travado (status: {row['status']})"
@@ -146,9 +136,7 @@ def processar_gold_alertas(empresa, hospital, mac, data_str):
         elif row["memoria_usada_pct"] >= 90:
             motivo = f"Uso crítico de Memória ({row['memoria_usada_pct']:.1f}%)"
 
-        # Se for um novo processo OU se a diferença de tempo for maior que 5 minutos (interrupção)
         if proc != processo_atual or (horario - ultimo_horario).total_seconds() > 300:
-            # Fecha o alerta anterior se existir
             if processo_atual is not None:
                 alertas_finais.append({
                     "processo": processo_atual,
@@ -157,14 +145,12 @@ def processar_gold_alertas(empresa, hospital, mac, data_str):
                     "horario_fim": ultimo_horario.strftime("%H:%M")
                 })
             
-            # Começa um novo alerta
             processo_atual = proc
             inicio_alerta = horario
             motivo_anterior = motivo
         
         ultimo_horario = horario
 
-    # Adiciona o último alerta depois que o loop termina
     if processo_atual is not None:
         alertas_finais.append({
             "processo": processo_atual,
@@ -173,7 +159,6 @@ def processar_gold_alertas(empresa, hospital, mac, data_str):
             "horario_fim": ultimo_horario.strftime("%H:%M")
         })
 
-    # Limita a apenas os últimos 10 alertas para não lotar a tela
     alertas_finais = alertas_finais[-10:]
 
     payload = {
@@ -182,13 +167,10 @@ def processar_gold_alertas(empresa, hospital, mac, data_str):
         "alertas": alertas_finais
     }
 
-    key_gold = f"bucket-gold/empresa_{empresa}/hospital_{hospital}/{mac.replace(':', '-')}/{data_str}/processos_alertas.json"
+    key_gold = f"bucket-gold/gestor/empresa_{empresa}/hospital_{hospital}/{mac.replace(':', '-')}/{data_str}/processos_alertas.json"
     s3.put_object(Bucket=NOME_BUCKET, Key=key_gold, Body=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"), ContentType="application/json")
     print(f"Salvo Gold (Alertas): {key_gold}")
 
-# =========================================================
-# ORQUESTRAÇÃO
-# =========================================================
 if __name__ == "__main__":
     while True:
         try:
@@ -201,7 +183,6 @@ if __name__ == "__main__":
             for empresa, hospital, mac in terminais:
                 print(f"Verificando processos do terminal: {mac}")
                 
-                # Gera os dois arquivos
                 processar_gold_processos(empresa, hospital, mac, hoje)
                 processar_gold_alertas(empresa, hospital, mac, hoje)
 
