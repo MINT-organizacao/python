@@ -19,8 +19,8 @@ load_dotenv(BASE / ".env")
 
 NOME_BUCKET = os.getenv("NOME_BUCKET")
 
-# SILVER_KEY permite alternar entre a Silver real e a simulacao sem mexer no codigo
-SILVER = os.getenv("SILVER_KEY", "bucket-silver/jira/chamados_jira.csv")
+# Silver real (normal), fixa no codigo - nao depende de variavel de ambiente
+SILVER = "bucket-silver/jira/chamados_jira.csv"
 
 GOLD = "bucket-gold/jira/dashboard-gestor/empresa_{id_empresa}.json"
 
@@ -33,9 +33,9 @@ NOMES_MES = [
 ]
 
 
-# -----------------------------------------------------------------------------
+
 # FUNÇÕES AUXILIARES 
-# -----------------------------------------------------------------------------
+# -------------------
 
 def arredondar(valor):
     # Arredonda números quebrados para cima
@@ -147,8 +147,6 @@ def acumular(destino, chave, minutos, id_hospital=None, nome=None):
         registro["soma_minutos_resolucao"] += minutos
         registro["qtd_chamados_resolvidos"] += 1
 
-
-# -----------------------------------------------------------------------------
 # LEITURAS - Silver (S3) e MySQL
 # -----------------------------------------------------------------------------
 
@@ -258,7 +256,7 @@ def listar_empresas():
         conexao.close()
 
 
-# -----------------------------------------------------------------------------
+
 # AGREGAÇÃO - transformar essas listas de informações em números conolidados para a dashboard usar
 # -----------------------------------------------------------------------------
 
@@ -446,9 +444,8 @@ def agregar(chamados, maquinas, hospitais):
     }
 
 
-# -----------------------------------------------------------------------------
 # CARDS - cada função monta uma parte do JSON
-# -----------------------------------------------------------------------------
+# -------------------------------------------
 
 def grafico_operacao_evolucao(estado, meta_sla_min):
     labels_mensal, ocorrencias_mensal, mttr_mensal = [], [], []
@@ -567,7 +564,6 @@ def card_kpis(estado, meta_sla_min, limite_alertas):
     }
 
 
-# -----------------------------------------------------------------------------
 # MONTAGEM DO JSON FINAL
 # -----------------------------------------------------------------------------
 
@@ -599,7 +595,6 @@ def processar(chamados, banco):
     }
 
 
-# -----------------------------------------------------------------------------
 # EXECUÇÃO - grava no S3
 # -----------------------------------------------------------------------------
 
