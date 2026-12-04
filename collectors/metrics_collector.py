@@ -16,7 +16,7 @@ INTERVALO_BANCO = 300
 INTERVALO_CSV = 60  
 
 def buscar_id_empresa(mac_address):
-     id_empresa = 1
+     id_empresa = "Não encontrado"
      try:
          conexao = mysql.connector.connect(
              host=os.getenv("DB_HOST"),
