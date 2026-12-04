@@ -1,13 +1,3 @@
-# =============================================================================
-# SIMULAÇÃO DA SILVER - VISÃO FINANCEIRA (RICARDO FONTES)
-# -----------------------------------------------------------------------------
-# Gera 90 dias de dados para 6 terminais (3 no Santa Marcelina, 3 no São Donato)
-# com a MESMA estrutura dos CSVs da Silver de monitoramento.
-# Os arquivos vão para um prefixo separado (SILVER_PREFIX_FINAN no .env), então
-# não mistura com a Silver real. Não altera o coletor nem o bronze_to_silver.
-# Rodar DEPOIS do script-financeiro.sql (que cadastra os 6 MACs abaixo).
-# =============================================================================
-
 import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -26,7 +16,6 @@ PREFIXO = os.getenv("SILVER_PREFIX_FINAN", "bucket-silver-simulacao/")
 
 DIAS = 90
 
-# limites iguais aos do banco (equip_comp); totais com limite alto para nunca virar alerta
 LIMITES = {
     "cpu_usada_pct": 85.5,
     "memoria_usada_pct": 85.0,
@@ -36,17 +25,13 @@ LIMITES = {
     "disco_total_gb": 999999,
 }
 
-# Cada terminal: uso de cada componente no 1º e no último dia (o pico diário sobe em linha reta)
-# e o hardware instalado. Os números reproduzem o mock dashboard-ricardo-v4.
 TERMINAIS = [
-    # Santa Marcelina: sobra de RAM
     {"mac": "02:00:00:00:00:01", "threads": 24, "ram_gb": 32, "disco_gb": 2560,
      "cpu": (38, 38), "ram": (30, 30), "disco": (39, 41)},
     {"mac": "02:00:00:00:00:02", "threads": 24, "ram_gb": 32, "disco_gb": 2560,
      "cpu": (42, 42), "ram": (33, 33), "disco": (50, 60)},
     {"mac": "02:00:00:00:00:03", "threads": 20, "ram_gb": 32, "disco_gb": 2560,
      "cpu": (68, 68), "ram": (58, 58), "disco": (62, 74)},
-    # São Donato: RAM chegando no limite
     {"mac": "02:00:00:00:00:04", "threads": 24, "ram_gb": 32, "disco_gb": 2560,
      "cpu": (72, 72), "ram": (62, 62), "disco": (68, 80)},
     {"mac": "02:00:00:00:00:05", "threads": 20, "ram_gb": 16, "disco_gb": 2560,
@@ -55,7 +40,6 @@ TERMINAIS = [
      "cpu": (74, 74), "ram": (78, 90), "disco": (63, 63)},
 ]
 
-# formato do uso ao longo do dia: mais alto no horário de exames (8h às 18h)
 FORMATO_DIA = np.array([0.55] * 7 + [0.8] + [1.0] * 11 + [0.8] + [0.6] * 4)
 
 s3 = boto3.client("s3")
@@ -88,16 +72,15 @@ def buscar_equipamentos():
 
 
 def caminho_simulacao(prefixo, id_empresa, id_hospital, mac, dia):
-    mac = mac.replace(":", "-")  # mesmo tratamento do bronze_to_silver
+    mac = mac.replace(":", "-")
     return f"{prefixo}empresa_{id_empresa}/hospital_{id_hospital}/{mac}/{dia:%Y}/{dia:%m}/{dia:%d}/simulacao.csv"
 
 
 def gerar_dia(terminal, dia, inicio):
-    # semente fixa por terminal e dia: rodar de novo gera os mesmos números
     semente = int(terminal["mac"][-2:]) * 1000 + (dia - inicio).days
     aleatorio = np.random.default_rng(semente)
 
-    progresso = (dia - inicio).days / (DIAS - 1)  # 0 no primeiro dia, 1 no último
+    progresso = (dia - inicio).days / (DIAS - 1)
     linhas = []
 
     for hora in range(24):
@@ -109,7 +92,7 @@ def gerar_dia(terminal, dia, inicio):
             pico_do_dia = primeiro + (ultimo - primeiro) * progresso
 
             if componente == "disco_usado_pct":
-                valor = pico_do_dia - 1 + aleatorio.uniform(0, 1)  # disco quase não varia no dia
+                valor = pico_do_dia - 1 + aleatorio.uniform(0, 1)
             else:
                 valor = pico_do_dia * FORMATO_DIA[hora] + aleatorio.uniform(-1, 1)
 
@@ -138,7 +121,6 @@ def gerar_dia(terminal, dia, inicio):
 
 def main():
     equipamentos = buscar_equipamentos()
-    # 90 dias terminando hoje: a mesma janela que o silver_to_gold_finan lê
     inicio = date.today() - timedelta(days=DIAS - 1)
 
     for terminal in TERMINAIS:

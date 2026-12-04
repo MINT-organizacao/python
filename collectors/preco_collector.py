@@ -1,13 +1,3 @@
-# =============================================================================
-# COLETOR DE PREÇOS - VISÃO FINANCEIRA (RICARDO FONTES)
-# -----------------------------------------------------------------------------
-# Uma vez por dia busca o menor preço de cada peça do catalogo_componente no
-# Google Shopping (via SerpApi) e grava preço, loja, link e data no MySQL.
-# O silver_to_gold_finan.py só lê essa tabela: nunca chama a API.
-# Peças iguais (ex.: HDD 2 TB no Essencial e no Plus) são buscadas uma vez só,
-# então são 7 buscas por dia (~210 por mês; o plano grátis tem 250).
-# =============================================================================
-
 import os
 import time
 import requests
@@ -23,7 +13,7 @@ load_dotenv(BASE / ".env")
 SERPAPI_KEY = os.getenv("SERPAPI_KEY")
 URL_SERPAPI = "https://serpapi.com/search.json"
 
-INTERVALO = 86400  # 1 dia
+INTERVALO = 86400
 
 
 def conectar_banco():
@@ -38,7 +28,6 @@ def conectar_banco():
 
 
 def escolher_menor(resultados, preco_minimo):
-    # fica com o menor preço acima do piso (abaixo dele costuma ser cabo, adaptador ou peça usada)
     validos = [r for r in resultados if r.get("extracted_price") is not None and r["extracted_price"] >= preco_minimo]
 
     if not validos:
@@ -62,7 +51,7 @@ def buscar_menor_preco(termo, preco_minimo):
         timeout=30
     )
 
-    resposta.raise_for_status()  # excecao caso der erro
+    resposta.raise_for_status()
 
     return escolher_menor(resposta.json().get("shopping_results", []), preco_minimo)
 
@@ -79,7 +68,6 @@ def atualizar_catalogo():
             try:
                 achado = buscar_menor_preco(termo, float(preco_minimo))
             except Exception as erro:
-                # não imprime o erro inteiro: o do requests traz a URL com a api_key
                 status = getattr(getattr(erro, "response", None), "status_code", None)
                 print(f"Erro ao buscar '{termo}', mantendo o preço anterior: {type(erro).__name__} {status or ''}")
                 continue
@@ -103,14 +91,14 @@ def atualizar_catalogo():
 
 
 def iniciar_coleta():
-    while True:  # roda uma vez por dia
+    while True:
         try:
             print("Atualizando preços do catálogo...")
             atualizar_catalogo()
             print("Preços atualizados!")
             time.sleep(INTERVALO)
 
-        except KeyboardInterrupt:  # ctrl + c encerra
+        except KeyboardInterrupt:
             print("Coleta de preços encerrada")
             break
 

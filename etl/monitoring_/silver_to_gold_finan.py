@@ -1,14 +1,3 @@
-# =============================================================================
-# SILVER TO GOLD - VISÃO FINANCEIRA (RICARDO FONTES)
-# -----------------------------------------------------------------------------
-# Etapa 1: resume cada dia da Silver de monitoramento num CSV pequeno
-#          (pico, média, máximo e último valor de cada componente por terminal).
-#          Dia que já tem resumo não é lido de novo (só o dia de hoje é refeito).
-# Etapa 2: com os resumos dos últimos 90 dias + o catálogo de preços do MySQL,
-#          calcula tudo o que a dashboard do Ricardo mostra e salva um JSON
-#          por empresa na Gold. Os textos da tela ficam no front.
-# =============================================================================
-
 import pandas as pd
 import numpy as np
 import boto3
@@ -32,7 +21,6 @@ s3 = boto3.client("s3")
 GOLD_RESUMO = "bucket-gold/monitoramento/financeiro/resumo_diario"
 GOLD_PAINEL = "bucket-gold/monitoramento/dashboard-financeiro"
 
-# regras de negócio (spec da visão financeira)
 JANELA_DIAS = 90
 FOLGA = 0.30
 LIMITE = 85
@@ -41,7 +29,6 @@ HORIZONTE_MESES = 6
 MIN_SEMANAS_REGRESSAO = 4
 MULTIPLO_RAM_GB = 8
 
-# identificador do componente no banco (componente_monitorado.identificador)
 COMPONENTES = {
     "cpu_pct": "cpu_usada_pct",
     "ram_pct": "memoria_usada_pct",
@@ -51,10 +38,6 @@ COMPONENTES = {
     "disco_total_gb": "disco_total_gb",
 }
 
-
-# -----------------------------------------------------------------------------
-# BANCO
-# -----------------------------------------------------------------------------
 
 def conectar_banco():
     conexao = mysql.connector.connect(
@@ -82,16 +65,12 @@ def buscar_equipamentos():
         conexao.close()
 
 
-# -----------------------------------------------------------------------------
-# ETAPA 1 - RESUMO DIÁRIO
-# -----------------------------------------------------------------------------
-
 def caminho_resumo(id_empresa, dia):
     return f"{GOLD_RESUMO}/empresa_{id_empresa}/{dia:%Y-%m-%d}.csv"
 
 
 def prefixo_dia(prefixo, id_empresa, id_hospital, mac, dia):
-    mac = mac.replace(":", "-")  # na Silver o caminho usa "-", a coluna mac continua com ":"
+    mac = mac.replace(":", "-")
     return f"{prefixo}empresa_{id_empresa}/hospital_{id_hospital}/{mac}/{dia:%Y}/{dia:%m}/{dia:%d}/"
 
 
@@ -119,10 +98,10 @@ def resumir_dia(dados):
     dados = dados.dropna(subset=["horario", "valor"]).sort_values("horario")
 
     resumo = dados.groupby(["id_empresa", "id_hospital", "mac", "componente"]).agg(
-        pico=("valor", lambda valores: valores.quantile(0.95)),  # p95: um pico de 1 segundo não conta
+        pico=("valor", lambda valores: valores.quantile(0.95)),
         media=("valor", "mean"),
         maximo=("valor", "max"),
-        ultimo=("valor", "last"),  # já está ordenado por horário
+        ultimo=("valor", "last"),
         amostras=("valor", "count"),
     ).reset_index()
 
@@ -139,8 +118,6 @@ def atualizar_resumos(hoje):
             dia = hoje - timedelta(days=i)
             caminho = caminho_resumo(id_empresa, dia)
 
-            # dia com resumo pronto não muda mais; hoje ainda está acontecendo e ontem
-            # pode ter recebido dados depois da última execução antes da meia-noite
             if dia < hoje - timedelta(days=1) and arquivo_existe(caminho):
                 continue
 
@@ -167,17 +144,11 @@ def atualizar_resumos(hoje):
             print("Resumo salvo:", caminho)
 
 
-# -----------------------------------------------------------------------------
-# ETAPA 2 - CÁLCULOS DO PAINEL (funções que não acessam a AWS)
-# -----------------------------------------------------------------------------
-
 def vazio(valor):
-    # None, NaN ou ausente
     return valor is None or (isinstance(valor, float) and math.isnan(valor))
 
 
 def classificar_situacao(pico_cpu, pico_ram):
-    # necessidade = pico + 30% de folga; comparada com 100% do hardware instalado
     necessidade = max(pico_cpu, pico_ram) * (1 + FOLGA)
 
     if necessidade < ALERTA:
@@ -192,14 +163,13 @@ def calcular_ociosa(pico_ram, ram_total_gb, preco_por_gb):
         return None
 
     necessaria_gb = pico_ram / 100 * (1 + FOLGA) * ram_total_gb
-    necessaria_gb = math.ceil(necessaria_gb / MULTIPLO_RAM_GB) * MULTIPLO_RAM_GB  # pentes de 8 GB
+    necessaria_gb = math.ceil(necessaria_gb / MULTIPLO_RAM_GB) * MULTIPLO_RAM_GB
     ociosa_gb = max(ram_total_gb - necessaria_gb, 0)
 
     return round(ociosa_gb * preco_por_gb, 2)
 
 
 def serie_semanal(resumos_mac_comp):
-    # maior pico de cada semana, contando as semanas a partir do primeiro dia com dado
     dias = pd.to_datetime(resumos_mac_comp["dia"])
     semana = (dias - dias.min()).dt.days // 7
 
@@ -208,16 +178,16 @@ def serie_semanal(resumos_mac_comp):
 
 def prever_limite(serie, hoje):
     if serie and serie[-1] >= LIMITE:
-        return True, hoje  # já passou do limite: comprar agora
+        return True, hoje
 
     if len(serie) < MIN_SEMANAS_REGRESSAO:
-        return False, None  # pouco histórico para prever
+        return False, None
 
     x = np.arange(len(serie))
-    inclinacao, intercepto = np.polyfit(x, serie, 1)  # regressão linear
+    inclinacao, intercepto = np.polyfit(x, serie, 1)
 
     if inclinacao <= 0:
-        return False, None  # uso estável ou caindo
+        return False, None
 
     atual = inclinacao * x[-1] + intercepto
     semanas = (LIMITE - atual) / inclinacao
@@ -269,14 +239,12 @@ def demanda_hospital(terminais, ram_essencial, threads_essencial):
 
 
 def numero(valor):
-    # converte para float do Python (o json não aceita numpy) e NaN vira None
     if vazio(valor):
         return None
     return round(float(valor), 2)
 
 
 def item_catalogo(catalogo, configuracao, categoria):
-    # primeira linha do catálogo daquela configuração e categoria (ou None)
     if catalogo.empty:
         return None
 
@@ -309,7 +277,6 @@ def montar_configuracao(catalogo, configuracao):
 
 
 def buscar_precos(catalogo, avisos):
-    # preços das peças de expansão (as compras previstas são sempre expansões)
     expansao_ram = item_catalogo(catalogo, "expansao", "RAM")
     expansao_disco = item_catalogo(catalogo, "expansao", "Armazenamento")
 
@@ -332,13 +299,12 @@ def buscar_precos(catalogo, avisos):
 
 
 def prever_compras(dados, precos, meses, hoje):
-    # para RAM, disco e CPU: quando o uso chega a 85% e quanto custa a peça
     compras = []
 
     for papel, categoria, item, valor in [
         ("ram_pct", "RAM", precos["item_ram"], precos["ram"]),
         ("disco_pct", "Armazenamento", precos["item_disco"], precos["disco"]),
-        ("cpu_pct", "CPU", "CPU no limite · avaliar Plus", None),  # CPU não se compra em partes
+        ("cpu_pct", "CPU", "CPU no limite · avaliar Plus", None),
     ]:
         linhas = dados[dados["componente"] == COMPONENTES[papel]]
         if linhas.empty:
@@ -359,7 +325,6 @@ def prever_compras(dados, precos, meses, hoje):
             "no_horizonte": mes in meses,
         })
 
-    # a mais urgente primeiro: "agora" e depois pelo mês
     compras.sort(key=lambda compra: (not compra["agora"], compra["mes"]))
 
     return compras
@@ -368,11 +333,11 @@ def prever_compras(dados, precos, meses, hoje):
 def montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, avisos):
     nome = f"Terminal {int(equipamento['id']):03d}"
 
-    def pico(papel):  # maior pico diário da janela
+    def pico(papel):
         linhas = dados[dados["componente"] == COMPONENTES[papel]]
         return None if linhas.empty else numero(linhas["pico"].max())
 
-    def total(papel):  # capacidade instalada: valor do dia mais recente
+    def total(papel):
         linhas = dados[dados["componente"] == COMPONENTES[papel]].sort_values("data")
         return None if linhas.empty else numero(linhas["ultimo"].iloc[-1])
 
@@ -387,7 +352,6 @@ def montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, av
     else:
         situacao = classificar_situacao(picos["cpu"], picos["ram"])
 
-    # só terminal superdimensionado tem capacidade ociosa
     ociosa = None
     if situacao == "Superdimensionado":
         ociosa = calcular_ociosa(picos["ram"], ram_total, precos["por_gb"])
@@ -414,7 +378,6 @@ def montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, av
 
 
 def montar_gastos(terminais, nomes_hospitais, hoje):
-    # só entram compras dentro dos 6 meses e com preço
     compras_horizonte = []
     for terminal in terminais:
         for compra in terminal["compras"]:
@@ -434,14 +397,13 @@ def montar_gastos(terminais, nomes_hospitais, hoje):
             "hospital": nomes_hospitais.get(id_hospital),
             "valor": round(sum(compra["valor"] for compra in do_hospital), 2),
             "por_categoria": por_categoria,
-            "mensal": gasto_mensal(do_hospital, hoje),  # usado pelo filtro de hospital do gráfico
+            "mensal": gasto_mensal(do_hospital, hoje),
         })
 
     return gasto_mensal(compras_horizonte, hoje), gasto_por_hospital
 
 
 def montar_hospitais(terminais, resumos, nomes_hospitais, catalogo):
-    # demanda leve = todos os terminais do hospital cabem no Apolo D Essencial
     ram_essencial = item_catalogo(catalogo, "essencial", "RAM")
     cpu_essencial = item_catalogo(catalogo, "essencial", "CPU")
 
@@ -470,11 +432,10 @@ def montar_hospitais(terminais, resumos, nomes_hospitais, catalogo):
 def montar_painel(resumos, equipamentos, hospitais, catalogo, hoje):
     avisos = []
 
-    if resumos.empty:  # primeira execução: ainda não há resumo nenhum
+    if resumos.empty:
         resumos = pd.DataFrame(columns=["id_empresa", "id_hospital", "mac", "dia", "componente",
                                         "pico", "media", "maximo", "ultimo", "amostras"])
 
-    # só os últimos 90 dias
     inicio = hoje - timedelta(days=JANELA_DIAS - 1)
     resumos = resumos.copy()
     resumos["data"] = pd.to_datetime(resumos["dia"]).dt.date
@@ -484,14 +445,12 @@ def montar_painel(resumos, equipamentos, hospitais, catalogo, hoje):
     nomes_hospitais = dict(zip(hospitais["id"], hospitais["nome"]))
     meses = meses_horizonte(hoje)
 
-    # 1) cada terminal com coleta na janela
     terminais = []
     for _, equipamento in equipamentos.sort_values("id").iterrows():
         dados = resumos[resumos["mac"].str.upper() == str(equipamento["mac"]).upper()]
         if not dados.empty:
             terminais.append(montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, avisos))
 
-    # 2) gastos, 3) hospitais e 4) configurações
     sem_precos = precos["ram"] is None or precos["disco"] is None
     mensal, gasto_por_hospital = montar_gastos(terminais, nomes_hospitais, hoje)
     if sem_precos:
@@ -530,17 +489,13 @@ def montar_painel(resumos, equipamentos, hospitais, catalogo, hoje):
     }
 
 
-# -----------------------------------------------------------------------------
-# ETAPA 2 - LEITURA E GRAVAÇÃO
-# -----------------------------------------------------------------------------
-
 def ler_resumos(id_empresa, hoje):
     partes = []
 
     for i in range(JANELA_DIAS):
         caminho = caminho_resumo(id_empresa, hoje - timedelta(days=i))
         if arquivo_existe(caminho):
-            partes.append(ler_arquivo_silver(caminho))  # mesmo leitor de CSV com ";"
+            partes.append(ler_arquivo_silver(caminho))
 
     if not partes:
         return pd.DataFrame()
@@ -575,7 +530,7 @@ def buscar_catalogo():
         return pd.DataFrame(catalogo)
 
     except mysql.connector.Error as erro:
-        print("Catálogo de preços indisponível:", erro)  # tabela ainda não criada
+        print("Catálogo de preços indisponível:", erro)
         return pd.DataFrame()
 
     finally:
@@ -595,10 +550,6 @@ def salvar_painel(id_empresa, painel):
     print("Painel salvo:", caminho)
 
 
-# -----------------------------------------------------------------------------
-# EXECUÇÃO
-# -----------------------------------------------------------------------------
-
 def executar_financeiro(hoje):
     atualizar_resumos(hoje)
 
@@ -613,14 +564,14 @@ def executar_financeiro(hoje):
 
 
 def iniciar_financeiro():
-    while True:  # roda de hora em hora
+    while True:
         try:
             print("Iniciando Silver to Gold financeiro...")
             executar_financeiro(date.today())
             print("Silver to Gold financeiro finalizado!")
             time.sleep(3600)
 
-        except KeyboardInterrupt:  # ctrl + c encerra
+        except KeyboardInterrupt:
             print("Silver to Gold financeiro encerrado")
             break
 
