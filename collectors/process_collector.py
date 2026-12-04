@@ -134,7 +134,7 @@ while True:
     ano = data_atual.strftime("%Y") 
     mes = data_atual.strftime("%m")  
     dia = data_atual.strftime("%d")  
-    nome = "processos-bronze"
+    nome = "bucket-bronze/processos"
     mac_formatado = mac_atual.replace(":", "-").upper()
     prefixo_s3 = f"{nome}/{ano}/{mes}/{dia}"
     nome_arquivo = f"{id_empresa}-{mac_formatado}-{hora}.csv"
