@@ -11,8 +11,8 @@ from datetime import datetime, timezone
 
 NOME_BUCKET = os.getenv("NOME_BUCKET") # já lê os valores do env automaticamente
 
-# SILVER_KEY permite alternar entre a Silver real e a simulacao sem mexer no codigo
-SILVER = os.getenv("SILVER_KEY", "bucket-silver/jira/chamados_jira.csv")
+# Silver real (normal), fixa no codigo - nao depende de variavel de ambiente
+SILVER = "bucket-silver/jira/chamados_jira.csv"
 
 GOLD = "bucket-gold/jira/dashboard-gestor/empresa_{id_empresa}.json"
 
