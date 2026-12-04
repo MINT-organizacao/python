@@ -1,23 +1,15 @@
-# ==================================================================================================
-# SILVER TO GOLD - DASHBOARD DO GESTOR(A)
-# --------------------------------------------------------------------------------------------------
-# Objetivo: ler os chamados já tratados na camada Silver, cruzar com o
-# MySQL e gerar um JSON por empresa no S3 (camada Gold).
-# Esse JSON é lido depois pela dashboard. Os TEXTOS (descrição de cada coisa) da tela ficam no front.
-# ===================================================================================================
+import os # lê as variáveis de ambiente (.env)
+import csv                   
+import json                 
+import math                
+import numpy as np # calcula a regressãoo linear
+import boto3               
+import mysql.connector       
 
-import os                    # lê as variáveis de ambiente (.env)
-import csv                   # lê o CSV do Silver
-import json                  # transforma o dicionário final em JSON
-import math                  # para funções de arredondamento e divisão
-import numpy as np           # calcula a regressãoo linear
-import boto3                 # cliente da AWS para acessar o S3
-import mysql.connector       # conexao com o MySQL
-
-from io import StringIO                  # transforma o texto do CSV em algo legível pelo csv
-from datetime import datetime, timezone  # data atual em UTC
-from pathlib import Path                 # monta o caminho do arquivo .env
-from dotenv import load_dotenv           # carrega as variáveis do .env
+from io import StringIO # transforma o texto do CSV em algo legível pelo csv
+from datetime import datetime, timezone  
+from pathlib import Path # monta o caminho do arquivo .env
+from dotenv import load_dotenv # carrega as variáveis do .env
 
 # BASE = pasta raiz do repositório Python 
 BASE = Path(__file__).resolve().parents[2]
@@ -25,20 +17,16 @@ BASE = Path(__file__).resolve().parents[2]
 # Carrega o .env da raiz 
 load_dotenv(BASE / ".env")
 
-# Nome do bucket S3 onde estão Bronze, Silver e Gold
 NOME_BUCKET = os.getenv("NOME_BUCKET")
 
-# Caminho do CSV da Silver (ja com MAC normalizado e tempo de resolucao)
 # SILVER_KEY permite alternar entre a Silver real e a simulacao sem mexer no codigo
 SILVER = os.getenv("SILVER_KEY", "bucket-silver/jira/chamados_jira.csv")
 
-# Caminho do JSON final; {id_empresa} e preenchido com o id de cada empresa
 GOLD = "bucket-gold/jira/dashboard-gestor/empresa_{id_empresa}.json"
 
-# Cria o cliente S3 uma única vez
 s3 = boto3.client("s3")
 
-# Abreviações dos meses, usadas nos rotúlos do gráfico de Evolução da Operação
+# Abreviações dos meses, usadas no gráfico de Evolução da Operação
 NOMES_MES = [
     "Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
     "Jul", "Ago", "Set", "Out", "Nov", "Dez"
@@ -50,69 +38,70 @@ NOMES_MES = [
 # -----------------------------------------------------------------------------
 
 def arredondar(valor):
-    # O math.floor arredonda  números quebrados para cima
+    # Arredonda números quebrados para cima
     return math.floor(valor + 0.5)
 
 
-def arredondar_um(valor):
-    # Arredonda com uma casa decimal (ex.: 1,84 -> 1,8)
+def arredondar_com_uma_casa_decimal(valor):
+    # Arredonda com uma casa decimal 
     return math.floor(valor * 10 + 0.5) / 10
 
 
-def media(soma, quantidade):
-    # Evita divisao por zero quando nao ha chamados resolvidos
+def calcular_media(soma, quantidade):
+    # Evita divisao por zero
     if quantidade == 0:
         return 0
-    # Divide e arredonda como o JavaScript
+    
     return arredondar(soma / quantidade)
 
 
 def obter_mes(data):
-    # "2026-11-20T10:00:00Z" -> "2026-11" (os 7 primeiros caracteres)
+    # "2026-11"
     return (data or "")[:7]
 
 
 def obter_semana(data):
-    # "2026-11-20T10:00:00Z" -> pega só o dia: "20"
+
     dia = (data or "")[8:10]
+    
     # Se nao der para converter, retorna 0
     if not dia.isdigit():
         return 0
-    # Dia 1-7 = semana 1, dia 8-14 = semana 2, etc.
-    return math.floor((int(dia) - 1) / 7) + 1
+    
+    # dia 8-14 = semana 2, etc.
+    return math.floor((int(dia) - 1) / 7) + 1 # separa os dias em bloquinhos de 7, esse +1 é de cada semana
 
 
-def minutos_resolucao(linha):
+def calcular_minutos_resolucao(linha):
     # A Silver ja calculou: tempo_resolucao_min = resolucao - abertura
     valor = str(linha.get("tempo_resolucao_min") or "").strip()
     # Se estiver vazio, o chamado nao foi resolvido
     if not valor:
         return None
     try:
-        # Converte para numero e arredonda
+      
         return arredondar(float(valor))
     except ValueError:
-        # Valor inválido tambem conta como "sem resolução"
+        
         return None
 
 
-def mes_anterior(chave):
+def obter_mes_anterior(chave):
     # Recebe "2026-01" e devolve "2025-12"
-    partes = chave.split("-")            # separa ano e mês
+    partes = chave.split("-") #  "2026-03" → ["2026", "03"]
     ano, mes = int(partes[0]), int(partes[1])
     if mes == 1:                          # janeiro volta para dezembro do ano anterior
         ano -= 1
         mes = 12
     else:                                 # qualquer outro mês so volta um
         mes -= 1
-    return f"{ano}-{mes:02d}"             # mês sempre com dois dígitos
+    return f"{ano}-{mes:02d}"             # mês sempre com dois dígitos: 01, 02, etc
 
-
-def mes_seguinte(chave):
-    # Recebe "2026-12" e devolve "2027-01" (usado no gráfico de regressão para o mês previsto)
+def obter_mes_seguinte(chave):
+   
     partes = chave.split("-")
     ano, mes = int(partes[0]), int(partes[1])
-    if mes == 12:                         # dezembro vira janeiro do ano seguinte
+    if mes == 12:                        
         ano += 1
         mes = 1
     else:
@@ -120,44 +109,43 @@ def mes_seguinte(chave):
     return f"{ano}-{mes:02d}"
 
 
-def rotulo_mes(chave):
-    # "2026-11" -> "Nov/2026" Usado nos gráficos de Evolução da Operação e Regressão
+def abreviar_rotulo_mes(chave):
+    # "2026-11" -> "Nov/2026" 
     partes = chave.split("-")
-    return NOMES_MES[int(partes[1]) - 1] + "/" + partes[0]
+    return NOMES_MES[int(partes[1]) - 1] + "/" + partes[0] # -1 pq o vetor começa em 0
 
 
-def ultimos_meses(chave_final, quantidade): 
-    # Devolve os ultimos 3 meses terminando em chave_final, em ordem crescente (perfeito para o gráfico de Evolução da Operação)
+def obter_ultimos_meses(chave_final, quantidade): 
+    # mês atual + 2 meses anteriores = 3 meses
     lista = []
-    atual = chave_final
+    atual = chave_final # 
     for _ in range(quantidade):           # volta um mês de cada vez
         lista.append(atual)
-        atual = mes_anterior(atual)
+        atual = obter_mes_anterior(atual)
     lista.reverse()                       # inverte para ficar do mês mais antigo ao mais novo
     return lista
 
 
 def novo_registro(id_hospital=None, nome=None):
-    # Estrutura basica de contagem usada em todos os dicionários
+    # Estrutura basica para contagem acumulativa de chamados de cada hospital
     return {
-        "id": id_hospital,                # id do hospital
-        "nome": nome,                     # nome do hospital
-        "total": 0,                       # quantidade de ocorrências
-        "soma": 0,                        # soma dos minutos de resolução
-        # soma + resolvidos são utilizados para calcular o MTTR
-        "resolvidos": 0                   # quantos tinham data de resolução
+        "id": id_hospital,
+        "nome_hospital": nome,
+        "total_chamados": 0,
+        "soma_minutos_resolucao": 0,
+        "qtd_chamados_resolvidos": 0
     }
 
 
 def acumular(destino, chave, minutos, id_hospital=None, nome=None):
-    # Soma um chamado em um dos dicionários de agregação
+    # Acumula o novo registro de chamado
     if chave not in destino:              # se a chave ainda não existe, cria
         destino[chave] = novo_registro(id_hospital, nome)
     registro = destino[chave]
-    registro["total"] += 1                # conta o chamado
+    registro["total_chamados"] += 1       # conta o chamado
     if minutos is not None:               # só entra na soma se tiver resolução
-        registro["soma"] += minutos
-        registro["resolvidos"] += 1
+        registro["soma_minutos_resolucao"] += minutos
+        registro["qtd_chamados_resolvidos"] += 1
 
 
 # -----------------------------------------------------------------------------
@@ -165,16 +153,15 @@ def acumular(destino, chave, minutos, id_hospital=None, nome=None):
 # -----------------------------------------------------------------------------
 
 def ler_silver():
-    # Busca o CSV da Silver direto no S3
+
     resposta = s3.get_object(Bucket=NOME_BUCKET, Key=SILVER)
-    # Converte os bytes baixados para texto
+  
     conteudo = resposta["Body"].read().decode("utf-8")
-    # Lê o texto como CSV separado por ";" e devolve uma lista de dicionários
+   
     return list(csv.DictReader(StringIO(conteudo), delimiter=";"))
 
 
 def conectar_banco():
-    # Abre uma conexão com o MySQL usando as credenciais do .env
     return mysql.connector.connect(
         host=os.getenv("DB_HOST"),
         port=int(os.getenv("DB_PORT", "3306")),   # se não tiver porta, usa 3306
@@ -185,13 +172,13 @@ def conectar_banco():
 
 
 def buscar_dados_banco(id_empresa):
-    # Busca no MySQL tudo que não está na Silver: terminais, hospitais e regras de SLA
+    # Busca no MySQL: terminais, hospitais e regras de SLA
     conexao = conectar_banco()
     try:
-        # cursor com resultado em dicionário (acessa por nome de coluna)
+        # cursor: acessa por nome de coluna pelo método dicionário
         cursor = conexao.cursor(dictionary=True)
 
-        # 1) MAC -> relaciona o MAC do terminal com o hospital cadastrado
+        # 1) Relaciona o MAC do terminal com o hospital cadastrado
         cursor.execute("""
             SELECT e.mac_address AS mac,
                    e.fk_hospital AS id_hospital,
@@ -236,9 +223,8 @@ def buscar_dados_banco(id_empresa):
         """, (id_empresa,))
         resultado_limite = cursor.fetchall()
 
-        cursor.close()                    # fecha a busca
+        cursor.close()                  
     finally:
-        # Mesmo se der erro, a conexao e fechada
         conexao.close()
 
     # Se o banco não trouxer regra de SLA, usa os padrões de: 90 min e 10 alertas p/hospital
@@ -259,7 +245,7 @@ def buscar_dados_banco(id_empresa):
 
 
 def listar_empresas():
-    # Descobre quais empresas tem equipamento, para gerar um JSON para cada uma
+    # Descobre quais empresas tem equipamento, para gerar um JSON para cada empresa
     conexao = conectar_banco()
     try:
         cursor = conexao.cursor(dictionary=True)
@@ -273,7 +259,7 @@ def listar_empresas():
 
 
 # -----------------------------------------------------------------------------
-# AGREGAÇÃO - estado único compartilhado por todos os cards da dashboard
+# AGREGAÇÃO - transformar essas listas de informações em números conolidados para a dashboard usar
 # -----------------------------------------------------------------------------
 
 def construir_indice_mac(maquinas):
@@ -287,29 +273,28 @@ def construir_indice_mac(maquinas):
     return indice
 
 
-def preparar_dicionarios(hospitais):
-    """Pré-carrega os hospitais da empresa em todos os niveis de agregacao."""
-    por_mes = {}                          # contagem por mes
-    por_semana = {}                       # contagem por semana (1 a 4)
-    por_hospital = {}                     # contagem por hospital em todo o período
-    por_hospital_atual = {}               # contagem por hospital no mês atual
-    por_hospital_anterior = {}            # contagem por hospital no mês anterior
+def preparar_dicionarios(hospitais): # Prepara o dicionário de cada hospital com os números de chamados zerados, de acordo com a situação (geral, mês atual e mês anterior).
+    
+    por_mes = {}                        
+    por_semana = {}                      
+    por_hospital_periodo_todo = {}                     
+    por_hospital_mes_atual = {}               
+    por_hospital_mes_anterior = {}            
 
     for hospital in hospitais:
         chave = str(hospital["id"])
-        # O mesmo hospital entra nos três dicionários, ja com total zerado
-        for destino in (por_hospital, por_hospital_atual, por_hospital_anterior):
+       
+        for destino in (por_hospital_periodo_todo, por_hospital_mes_atual, por_hospital_mes_anterior):
             destino[chave] = novo_registro(hospital["id"], hospital["nome"])
 
-    return por_mes, por_semana, por_hospital, por_hospital_atual, por_hospital_anterior
+    return por_mes, por_semana, por_hospital_periodo_todo, por_hospital_mes_atual, por_hospital_mes_anterior
 
 
 def acumular_geral(chamados, maquinas_por_mac, por_mes, por_semana, por_hospital):
-    """Primeira passada: totais por mês, semana e hospital."""
-    meses_encontrados = []                # meses que apareceram nos chamados
-    mes_maximo = ""                       # o maior mês encontrado até agora com chamados
-    total_atual_vinculado = 0             # total de chamados com MAC conhecido
-    por_hospital_mes = {}                 # contagem por hospital e por mẽs
+    todos_os_meses_encontrados_nos_chamados = []                
+    mes_mais_recente_encontrado = ""                       
+    total_chamados_do_mes_atual = 0             
+    qtd_chamados_por_hospital_mes = {}                
 
     for chamado in chamados:
         # Só conta chamados cujo MAC existe no terminal da empresa
@@ -319,20 +304,20 @@ def acumular_geral(chamados, maquinas_por_mac, por_mes, por_semana, por_hospital
 
         mes = obter_mes(chamado.get("data_abertura"))
         semana = obter_semana(chamado.get("data_abertura"))
-        minutos = minutos_resolucao(chamado)   # None se o chamado não foi resolvido
+        minutos = calcular_minutos_resolucao(chamado)   # None se o chamado não foi resolvido
 
-        if mes not in meses_encontrados:
-            meses_encontrados.append(mes)
-        if mes > mes_maximo:
-            mes_maximo = mes
+        if mes not in todos_os_meses_encontrados_nos_chamados:
+            todos_os_meses_encontrados_nos_chamados.append(mes)
+        if mes > mes_mais_recente_encontrado:
+            mes_mais_recente_encontrado = mes
 
         acumular(por_mes, mes, minutos)         # soma no mês
         acumular(por_semana, str(semana), minutos)  # soma na semana
 
         chave_hospital = str(maquina["id_hospital"])
-        # Conta se o mês é o maior visto até aqui
-        if mes == mes_maximo:
-            total_atual_vinculado += 1
+        # Conta se o mês é o mais recente visto até aqui
+        if mes == mes_mais_recente_encontrado:
+            total_chamados_do_mes_atual += 1
         acumular(
             por_hospital,
             chave_hospital,
@@ -342,20 +327,20 @@ def acumular_geral(chamados, maquinas_por_mac, por_mes, por_semana, por_hospital
         )
 
         # Contagem simples por hospital e mẽs, usada pela regressão
-        if chave_hospital not in por_hospital_mes:
-            por_hospital_mes[chave_hospital] = {}
-        if mes not in por_hospital_mes[chave_hospital]:
-            por_hospital_mes[chave_hospital][mes] = 0
-        por_hospital_mes[chave_hospital][mes] += 1
+        if chave_hospital not in qtd_chamados_por_hospital_mes:
+            qtd_chamados_por_hospital_mes[chave_hospital] = {}
+        if mes not in qtd_chamados_por_hospital_mes[chave_hospital]:
+            qtd_chamados_por_hospital_mes[chave_hospital][mes] = 0
+        qtd_chamados_por_hospital_mes[chave_hospital][mes] += 1
 
-    meses_encontrados.sort()              # ordem crescente
+    todos_os_meses_encontrados_nos_chamados.sort()              # ordem crescente
     # Usa o último mês encontrado; se não houver nenhum, usa o mês atual
     mes_atual = (
-        meses_encontrados[-1]
-        if meses_encontrados
+        todos_os_meses_encontrados_nos_chamados[-1]
+        if todos_os_meses_encontrados_nos_chamados
         else datetime.now(timezone.utc).strftime("%Y-%m")
     )
-    return mes_atual, total_atual_vinculado, por_hospital_mes
+    return mes_atual, total_chamados_do_mes_atual, qtd_chamados_por_hospital_mes
 
 
 def acumular_hospitais(chamados, maquinas_por_mac, mes_atual_grafico, mes_anterior_calculo,
@@ -377,7 +362,7 @@ def acumular_hospitais(chamados, maquinas_por_mac, mes_atual_grafico, mes_anteri
         acumular(
             destino,
             chave,
-            minutos_resolucao(chamado),
+            calcular_minutos_resolucao(chamado),
             maquina["id_hospital"],
             maquina["nome_hospital"]
         )
@@ -389,15 +374,14 @@ def calcular_destaques(por_hospital_atual):
     maior_mttr = {"nome": "", "minutos": -1}
 
     for dados in por_hospital_atual.values():
-        mttr_hospital = media(dados["soma"], dados["resolvidos"])
-        if dados["total"] == 0:
-            continue                      # hospital sem chamados não compete
-
-        if dados["total"] > maior_ocorrencia["total"]:
-            maior_ocorrencia = {"nome": dados["nome"], "total": dados["total"]}
+        mttr_hospital = calcular_media(dados["soma_minutos_resolucao"], dados["qtd_chamados_resolvidos"])
+        if dados["total_chamados"] == 0:
+            continue                     
+        if dados["total_chamados"] > maior_ocorrencia["total"]:
+            maior_ocorrencia = {"nome": dados["nome_hospital"], "total": dados["total_chamados"]}
         # Só considera MTTR de hospital que teve chamado resolvido
-        if dados["resolvidos"] > 0 and mttr_hospital > maior_mttr["minutos"]:
-            maior_mttr = {"nome": dados["nome"], "minutos": mttr_hospital}
+        if dados["qtd_chamados_resolvidos"] > 0 and mttr_hospital > maior_mttr["minutos"]:
+            maior_mttr = {"nome": dados["nome_hospital"], "minutos": mttr_hospital}
 
     return maior_ocorrencia, maior_mttr
 
@@ -416,9 +400,9 @@ def agregar(chamados, maquinas, hospitais):
         chamados, maquinas_por_mac, por_mes, por_semana, por_hospital
     )
     # 4) define os 3 meses do gráfico e o mês anterior ao atual
-    meses_grafico = ultimos_meses(mes_atual, 3)
+    meses_grafico = obter_ultimos_meses(mes_atual, 3)
     mes_atual_grafico = meses_grafico[2]
-    mes_anterior_calculo = mes_anterior(mes_atual_grafico)
+    mes_anterior_calculo = obter_mes_anterior(mes_atual_grafico)
 
     # 5) segunda passada: hospital atual x anterior
     acumular_hospitais(
@@ -433,8 +417,8 @@ def agregar(chamados, maquinas, hospitais):
     # 6) MTTR do mês atual e do anterior (média dos minutos resolvidos)
     dados_atual = por_mes.get(mes_atual_grafico, novo_registro())
     dados_anterior = por_mes.get(mes_anterior_calculo, novo_registro())
-    mttr_atual = media(dados_atual["soma"], dados_atual["resolvidos"])
-    mttr_anterior = media(dados_anterior["soma"], dados_anterior["resolvidos"])
+    mttr_atual = calcular_media(dados_atual["soma_minutos_resolucao"], dados_atual["qtd_chamados_resolvidos"])
+    mttr_anterior = calcular_media(dados_anterior["soma_minutos_resolucao"], dados_anterior["qtd_chamados_resolvidos"])
     # 7) destaques (maior ocorrẽncia e maior MTTR)
     maior_ocorrencia, maior_mttr = calcular_destaques(por_hospital_atual)
 
@@ -455,7 +439,7 @@ def agregar(chamados, maquinas, hospitais):
         "dados_anterior": dados_anterior,
         "mttr_atual": mttr_atual,
         "mttr_anterior": mttr_anterior,
-        "variacao_ocorrencias": total_atual_vinculado - dados_anterior["total"],
+        "variacao_ocorrencias": total_atual_vinculado - dados_anterior["total_chamados"],
         "variacao_mttr": mttr_atual - mttr_anterior,
         "maior_ocorrencia": maior_ocorrencia,
         "maior_mttr": maior_mttr
@@ -467,23 +451,21 @@ def agregar(chamados, maquinas, hospitais):
 # -----------------------------------------------------------------------------
 
 def grafico_operacao_evolucao(estado, meta_sla_min):
-    """Gráfico Evolução da Operação: escola de mensal e semanal."""
-    # Listas que alimentam o Chart.js: rótulo, ocorrẽncias e MTTR
     labels_mensal, ocorrencias_mensal, mttr_mensal = [], [], []
     for chave in estado["meses_grafico"]:
         # Se o mẽs nao teve chamados, usa registro zerado
         dados = estado["por_mes"].get(chave, novo_registro())
-        labels_mensal.append(rotulo_mes(chave))                  # ex.: "Nov/2026"
-        ocorrencias_mensal.append(dados["total"])                # barras vermelhas
-        mttr_mensal.append(media(dados["soma"], dados["resolvidos"]))  # linha ciano
+        labels_mensal.append(abreviar_rotulo_mes(chave))   # ex.: "Nov/2026"
+        ocorrencias_mensal.append(dados["total_chamados"]) # barras vermelhas
+        mttr_mensal.append(calcular_media(dados["soma_minutos_resolucao"], dados["qtd_chamados_resolvidos"]))  # linha ciano
 
     # O mesmo para a visão semanal (4 semanas)
     labels_semanal, ocorrencias_semanal, mttr_semanal = [], [], []
     for semana in range(1, 5):
         dados = estado["por_semana"].get(str(semana), novo_registro())
         labels_semanal.append(f"Sem. {semana}")
-        ocorrencias_semanal.append(dados["total"])
-        mttr_semanal.append(media(dados["soma"], dados["resolvidos"]))
+        ocorrencias_semanal.append(dados["total_chamados"])
+        mttr_semanal.append(calcular_media(dados["soma_minutos_resolucao"], dados["qtd_chamados_resolvidos"]))
 
     return {
         "Mensal": {
@@ -503,17 +485,17 @@ def grafico_operacao_evolucao(estado, meta_sla_min):
 
 
 def card_hospitais(estado):
-    """Desempenho por Hospital: lista ordenada pela agregação feita no estado."""
+    """Desempenho por Hospital: lista ordenada"""
     hospitais = []
     for chave, hospital in estado["por_hospital_atual"].items():
         # Busca o total do mesmo hospital no mês anterior (ou zero)
-        anterior = estado["por_hospital_anterior"].get(chave, {"total": 0})
+        anterior = estado["por_hospital_anterior"].get(chave, {"total_chamados": 0})
         hospitais.append({
             "id": hospital["id"],
-            "nome": hospital["nome"],
-            "ocorrencias": hospital["total"],
-            "mttrMin": media(hospital["soma"], hospital["resolvidos"]),
-            "variacao": hospital["total"] - anterior["total"]   # diferença absoluta
+            "nome": hospital["nome_hospital"],
+            "ocorrencias": hospital["total_chamados"],
+            "mttrMin": calcular_media(hospital["soma_minutos_resolucao"], hospital["qtd_chamados_resolvidos"]),
+            "variacao": hospital["total_chamados"] - anterior["total_chamados"]   # diferença absoluta
         })
     return hospitais
 
@@ -525,8 +507,7 @@ def card_regressao(estado):
     regressao = {}
 
     for chave_hospital, dados_hospital in estado["por_hospital"].items():
-        # Hospital sem chamado no período não entra na regressão
-        if dados_hospital["total"] == 0:
+        if dados_hospital["total_chamados"] == 0:
             continue
 
         # Monta os pontos reais: quantos chamados em cada um dos 3 meses
@@ -543,7 +524,7 @@ def card_regressao(estado):
         reais, tendencia, predicao = [], [], []
         for indice in range(quantidade):
             # Valor da reta naquele mẽs, com uma casa decimal
-            ajustado = arredondar_um(intercepto + inclinacao * indice)
+            ajustado = arredondar_com_uma_casa_decimal(intercepto + inclinacao * indice)
             if ajustado < 0:
                 ajustado = 0                      # não pode ser negativo
             reais.append(pontos[indice])          # ponto real (vermelho)
@@ -553,7 +534,7 @@ def card_regressao(estado):
         # A linha de previsão começa no último mês real para emendar
         predicao[ultimo_indice] = tendencia[ultimo_indice]
         # Próximo mês = último indice + 1
-        previsto = arredondar_um(intercepto + inclinacao * (ultimo_indice + 1))
+        previsto = arredondar_com_uma_casa_decimal(intercepto + inclinacao * (ultimo_indice + 1))
         predicao.append(max(previsto, 0))         # laranja tracejada
         # Completa com nulo para o gráfico não ligar o ponto previsto ao real
         reais.append(None)
@@ -569,7 +550,6 @@ def card_regressao(estado):
 
 
 def card_kpis(estado, meta_sla_min, limite_alertas):
-    """Somente os numeros dos KPIs: textos e cores ficam no front."""
     maior_ocorrencia = estado["maior_ocorrencia"]
     maior_mttr = estado["maior_mttr"]
 
@@ -606,15 +586,15 @@ def processar(chamados, banco):
         "regressao": card_regressao(estado),
         # 3 meses reais + 1 mes previsto entre parenteses
         "labelsRegressao": [
-            rotulo_mes(meses_grafico[0]),
-            rotulo_mes(meses_grafico[1]),
-            rotulo_mes(meses_grafico[2]),
-            rotulo_mes(mes_seguinte(meses_grafico[2])) + " (Prev.)"
+            abreviar_rotulo_mes(meses_grafico[0]),
+            abreviar_rotulo_mes(meses_grafico[1]),
+            abreviar_rotulo_mes(meses_grafico[2]),
+            abreviar_rotulo_mes(obter_mes_seguinte(meses_grafico[2])) + " (Prev.)"
         ],
         # Texto do badge de comparacao no topo da tela
         "comparacao": (
-            rotulo_mes(estado["mes_anterior_calculo"]) + " e " +
-            rotulo_mes(estado["mes_atual_grafico"])
+            abreviar_rotulo_mes(estado["mes_anterior_calculo"]) + " e " +
+            abreviar_rotulo_mes(estado["mes_atual_grafico"])
         )
     }
 
