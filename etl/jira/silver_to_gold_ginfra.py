@@ -4,17 +4,11 @@ import json
 import boto3
 import os
 import mysql.connector
-import time
 
-from pathlib import Path
-from dotenv import load_dotenv
 from io import StringIO #ler CSV sem precisar baixá-lo na máquina
 
 
-BASE = Path(__file__).resolve().parents[2]
-load_dotenv(BASE / ".env")
-
-NOME_BUCKET = os.getenv("NOME_BUCKET")
+NOME_BUCKET = os.environ["NOME_BUCKET"]
 
 s3 = boto3.client("s3")
 
@@ -23,7 +17,7 @@ GOLD = "bucket-gold/jira/dashboard-gestor/empresa_{id_empresa}.json"
 
 SILVER_DEMO = "bucket-silver/jira/dados_simulados.csv"
 
-MODO_DEMO = True
+MODO_DEMO = os.environ.get("MODO_DEMO", "true").lower() == "true"
 
 # Abreviações dos meses, usadas no gráfico de Evolução da Operação
 NOMES_MES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
@@ -172,7 +166,9 @@ def buscar_dados_banco():
         port=int(os.getenv("DB_PORT", "3306")),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
-        database=os.getenv("DB_DATABASE", "db_mint")
+        database=os.getenv("DB_DATABASE", "db_mint"),
+        use_pure=True,
+        connection_timeout=10
     )
 
     cursor = conexao.cursor(dictionary=True)
@@ -465,7 +461,7 @@ def transformar():
     if equipamentos.empty:
 
         print("nenhum equipamento cadastrado")
-        return
+        return {"status": "sem equipamentos"}
 
     equipamentos["id_empresa"] = equipamentos["id_empresa"].astype(int)
     equipamentos["id_hospital"] = equipamentos["id_hospital"].astype(int)
@@ -485,7 +481,7 @@ def transformar():
 
     if df.empty:
         print("nenhum chamado para tratar")
-        return
+        return {"status": "sem chamados"}
 
     df["id_empresa"] = df["id_empresa"].astype(int)
     df["id_hospital"] = df["id_hospital"].astype(int)
@@ -497,6 +493,9 @@ def transformar():
         equipamentos[["id_empresa", "id_hospital", "hospital"]],
         df[["id_empresa", "id_hospital", "hospital"]]
     ]).drop_duplicates()
+
+    geradas = []
+    erros = []
 
     for empresa in hospitais_todos["id_empresa"].unique(): #varre empresa por empresa
 
@@ -539,19 +538,26 @@ def transformar():
 
             print("gold da empresa", empresa, "gerada:", caminho)
 
+            geradas.append(caminho)
+
         except Exception as erro:
             # se uma empresa falhar, as outras continuam
             print(f"Erro na empresa {empresa}: {erro}")
+            erros.append(int(empresa))
+
+    return {"status": "ok", "gold_geradas": geradas, "empresas_com_erro": erros}
 
 
-if __name__ == "__main__":
+def lambda_handler(event, context):
 
-    while True:
+    try:
+        resultado = transformar()
 
-        try:
-            transformar()
+        return {
+            "statusCode": 200,
+            "body": json.dumps(resultado, ensure_ascii=False)
+        }
 
-        except Exception as erro:
-            print(f"Erro na ETL: {erro}")
-
-        time.sleep(60)
+    except Exception as erro:
+        print(f"Erro na ETL: {erro}")
+        raise
