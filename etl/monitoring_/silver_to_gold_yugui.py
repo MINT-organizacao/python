@@ -1,6 +1,5 @@
 import json
 import os
-import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -8,17 +7,24 @@ from io import BytesIO
 import boto3
 import mysql.connector
 import pandas as pd
-from dotenv import load_dotenv
+from botocore.config import Config
 
-load_dotenv()
+import socket
+import time
 
-NOME_BUCKET = os.getenv("NOME_BUCKET")
+NOME_BUCKET = os.environ["NOME_BUCKET"]
 PREFIXO_SILVER = "bucket-silver/"
 CAMINHO_GOLD = "bucket-gold/dadosTelaTerminais.json"
-JANELA_MINUTOS = int(os.getenv("JANELA_MINUTOS", "10")) # tempo entre as capturas para determinar se o terminal lestá on/off
-INTERVALO = 60
+JANELA_MINUTOS = int(os.environ.get("JANELA_MINUTOS", "10"))  # tempo entre as capturas para determinar se o terminal está on/off
 
-s3 = boto3.client("s3")
+# Fuso de Brasília (UTC-3, sem horário de verão). A Lambda roda em UTC.
+FUSO_BR = timezone(timedelta(hours=-3))
+
+# Criado fora do handler: reaproveitado entre invocações "quentes"
+s3 = boto3.client(
+    "s3",
+    config=Config(connect_timeout=5, read_timeout=15, retries={"max_attempts": 2}),
+)
 
 
 def normalizar_mac(mac):
@@ -27,10 +33,11 @@ def normalizar_mac(mac):
 
 def conectar_banco():
     return mysql.connector.connect(
-        host=os.getenv("DB_HOST"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
-        database=os.getenv("DB_DATABASE"),
+        host=os.environ["DB_HOST"],
+        user=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        database=os.environ["DB_DATABASE"],
+        connection_timeout=5,  # falha rápido se o SG/rede estiver errado, em vez de ficar pendurado
     )
 
 
@@ -47,28 +54,59 @@ def buscar_ids_equipamentos():
         conexao.close()
 
 
-def buscar_ultimo_arquivo_por_mac():
-    ultimos = {}
+def listar_subpastas(prefixo):
+    """Lista só o próximo nível de 'pastas' sob o prefixo (usa Delimiter, não varre os arquivos)."""
+    paginador = s3.get_paginator("list_objects_v2")
+    pastas = []
 
+    for pagina in paginador.paginate(Bucket=NOME_BUCKET, Prefix=prefixo, Delimiter="/"):
+        for item in pagina.get("CommonPrefixes", []):
+            pastas.append(item["Prefix"])
+
+    return pastas
+
+
+def datas_recentes():
+    """Datas (AAAA/MM/DD) que podem conter arquivos dentro da janela.
+
+    Considera Brasília e UTC, porque não sei em qual fuso o caminho é gerado,
+    e cobre a virada do dia (início e fim da janela).
+    """
+    agora = datetime.now(timezone.utc)
+    instantes = [agora - timedelta(minutes=JANELA_MINUTOS), agora]
+    datas = set()
+
+    for instante in instantes:
+        datas.add(instante.astimezone(FUSO_BR).date())
+        datas.add(instante.astimezone(timezone.utc).date())
+
+    return sorted(datas)
+
+
+def buscar_ultimo_arquivo_por_mac():
+    # Estrutura: bucket-silver/<empresa>/<hospital>/<mac>/AAAA/MM/DD/<arquivo>.csv
+    ultimos = {}
+    datas = datas_recentes()
     paginador = s3.get_paginator("list_objects_v2")
 
-    for pagina in paginador.paginate(Bucket=NOME_BUCKET, Prefix=PREFIXO_SILVER):
-        for objeto in pagina.get("Contents", []):
-            caminho = objeto["Key"]
-            modificado = objeto["LastModified"]
+    for empresa in listar_subpastas(PREFIXO_SILVER):
+        for hospital in listar_subpastas(empresa):
+            for pasta_mac in listar_subpastas(hospital):
+                mac = normalizar_mac(pasta_mac.rstrip("/").split("/")[-1])
 
-            if not caminho.endswith(".csv"):
-                continue
+                for data in datas:
+                    prefixo = f"{pasta_mac}{data:%Y/%m/%d}/"
 
-            partes = caminho.split("/")
+                    for pagina in paginador.paginate(Bucket=NOME_BUCKET, Prefix=prefixo):
+                        for objeto in pagina.get("Contents", []):
+                            caminho = objeto["Key"]
+                            modificado = objeto["LastModified"]
 
-            if len(partes) != 8:
-                continue
+                            if not caminho.endswith(".csv"):
+                                continue
 
-            mac = normalizar_mac(partes[3])
-
-            if mac not in ultimos or modificado > ultimos[mac][1]:
-                ultimos[mac] = (caminho, modificado)
+                            if mac not in ultimos or modificado > ultimos[mac][1]:
+                                ultimos[mac] = (caminho, modificado)
 
     return ultimos
 
@@ -135,7 +173,6 @@ def montar_json(em_alerta, sem_captura):
     contagem = Counter(id_hospital for _, id_hospital in em_alerta)
 
     if contagem:
-        
         id_hospital, quantidade = sorted(
             contagem.items(), key=lambda item: (-item[1], item[0])
         )[0]
@@ -143,7 +180,7 @@ def montar_json(em_alerta, sem_captura):
         id_hospital, quantidade = None, 0
 
     return {
-        "gerado_em": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "gerado_em": datetime.now(FUSO_BR).strftime("%Y-%m-%d %H:%M:%S"),
         "hospital_com_mais_equipamentos_em_alerta": id_hospital,
         "qtd_equipamentos_em_alerta_no_hospital": quantidade,
         "equipamentos_em_alerta": sorted(id_equip for id_equip, _ in em_alerta),
@@ -159,39 +196,16 @@ def salvar_gold(conteudo):
         ContentType="application/json",
     )
 
-    print(f"Salvo na Gold: {CAMINHO_GOLD}")
+def lambda_handler(event, context):
+    ids_equipamentos = buscar_ids_equipamentos()
+    ultimos = buscar_ultimo_arquivo_por_mac()
+    arquivos_recentes = separar_recentes(ultimos)
 
+    em_alerta = identificar_equipamentos_em_alerta(arquivos_recentes, ids_equipamentos)
+    sem_captura = identificar_equipamentos_sem_captura(arquivos_recentes, ids_equipamentos)
 
-def iniciar_gold():
-    while True:
-        try:
-            ids_equipamentos = buscar_ids_equipamentos()
-            ultimos = buscar_ultimo_arquivo_por_mac()
-            arquivos_recentes = separar_recentes(ultimos)
+    salvar_gold(montar_json(em_alerta, sem_captura))
 
-            em_alerta = identificar_equipamentos_em_alerta(
-                arquivos_recentes, ids_equipamentos
-            )
-            sem_captura = identificar_equipamentos_sem_captura(
-                arquivos_recentes, ids_equipamentos
-            )
+    resumo = {"em_alerta": len(em_alerta), "sem_captura": len(sem_captura)}
 
-            salvar_gold(montar_json(em_alerta, sem_captura))
-
-            print(
-                f"gold finalizada: {len(em_alerta)} em alerta, "
-                f"{len(sem_captura)} sem captura recente"
-            )
-            time.sleep(INTERVALO)
-
-        except KeyboardInterrupt:
-            print("gold encerrada")
-            break
-
-        except Exception as erro:
-            print(f"erro na gold: {erro}")
-            time.sleep(INTERVALO)
-
-
-if __name__ == "__main__":
-    iniciar_gold()
+    return resumo
