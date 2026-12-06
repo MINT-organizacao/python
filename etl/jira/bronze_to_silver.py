@@ -2,17 +2,23 @@ import pandas as pd
 import json
 import boto3
 import os
-from pathlib import Path
-from dotenv import load_dotenv
 from io import StringIO
 import re
-import time
 
-# Configurações
-BASE = Path(__file__).resolve().parents[2]
-load_dotenv(BASE / ".env")
+# Carrega o .env apenas na execução local
+if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+    from pathlib import Path
+    from dotenv import load_dotenv
+
+    BASE = Path(__file__).resolve().parents[2]
+    load_dotenv(BASE / ".env")
 
 NOME_BUCKET = os.getenv("NOME_BUCKET")
+
+if not NOME_BUCKET:
+    raise ValueError("Variável NOME_BUCKET não configurada!")
+
+s3 = boto3.client("s3")
 s3 = boto3.client("s3")
 
 BRONZE = "bucket-bronze/jira/"
@@ -25,7 +31,7 @@ def tratar_chamado(dados):
     chamado = dados["chamado"]
     campos = chamado["fields"]
 
-    descricao = campos.get("summary", "")
+    descricao = campos.get("summary") or ""
 
     mac = None
 
@@ -127,7 +133,12 @@ def transformar():
         df["data_resolucao"] - df["data_abertura"]
     ).dt.total_seconds() / 60
 
-    df = df.drop_duplicates(subset=["id_chamado"])
+    df = df.sort_values("data_atualizacao", na_position="first")
+
+    df = df.drop_duplicates(
+        subset=["id_chamado"],
+        keep="last"
+    )
 
     # converte DataFrame em CSV
     csv_buffer = StringIO()
@@ -158,14 +169,19 @@ def transformar():
     print("Total de chamados:", len(df))
 
 
-if __name__ == "__main__":
+def lambda_handler(event, context):
 
-    while True:
+    transformar()
 
-        try:
-            transformar()
+    return {
+        "statusCode": 200,
+        "body": "Silver atualizada!"
+    }
 
-        except Exception as erro:
-            print(f"erro na Bronze to Silver: {erro}")
 
-        time.sleep(60)
+# if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+#     BASE = Path(__file__).resolve().parents[2]
+#     load_dotenv(BASE / ".env")
+
+# NOME_BUCKET = os.getenv("NOME_BUCKET")
+# s3 = boto3.client("s3")
