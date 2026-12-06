@@ -1,26 +1,28 @@
 import pandas as pd
-import numpy as np #Calcular a previsão por regressão linear
+import numpy as np
 import json
 import boto3
 import os
 import mysql.connector
-import time
+from io import StringIO
 
-from pathlib import Path
-from dotenv import load_dotenv
-from io import StringIO #ler CSV sem precisar baixá-lo na máquina
+# Carrega o .env apenas na execução local
+if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+    from pathlib import Path
+    from dotenv import load_dotenv
 
-
-BASE = Path(__file__).resolve().parents[2]
-load_dotenv(BASE / ".env")
+    BASE = Path(__file__).resolve().parents[2]
+    load_dotenv(BASE / ".env")
 
 NOME_BUCKET = os.getenv("NOME_BUCKET")
+
+if not NOME_BUCKET:
+    raise ValueError("Variável NOME_BUCKET não configurada!")
 
 s3 = boto3.client("s3")
 
 SILVER = "bucket-silver/jira/chamados_jira.csv"
 GOLD = "bucket-gold/jira/"
-
 
 SILVER_DEMO = "bucket-silver/jira/dados_simulados.csv"
 
@@ -559,17 +561,15 @@ def transformar():
         print("Registros simulados:", len(simulados))
         print("Custo total:", dashboard["kpis"]["prejuizo_total"])
 
-if __name__ == "__main__":
 
-    while True:
+def lambda_handler(event, context):
 
-        try:
-            transformar()
+    transformar()
 
-        except Exception as erro:
-            print(f"Erro na ETL: {erro}")
-
-        time.sleep(60)
+    return {
+        "statusCode": 200,
+        "body": "Gold atualizada!"
+    }
 
 
 
