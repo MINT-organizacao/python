@@ -23,10 +23,9 @@ GOLD_RESUMO = "bucket-gold/monitoramento/financeiro/resumo_diario"
 GOLD_PAINEL = "bucket-gold/monitoramento/dashboard-financeiro"
 
 JANELA_DIAS = 90
-FOLGA = 0.30
-LIMITE = 85
-ALERTA = 70
+SUPERDIMENSIONADO = 35
 HORIZONTE_MESES = 6
+PREVISAO_MAXIMA_MESES = 12
 MIN_SEMANAS_REGRESSAO = 4
 MULTIPLO_RAM_GB = 8
 
@@ -62,6 +61,21 @@ def buscar_equipamentos():
         cursor.close()
 
         return pd.DataFrame(equipamentos, columns=["id", "mac", "id_empresa", "id_hospital"])
+
+    finally:
+        conexao.close()
+
+
+def buscar_limites():
+    conexao = conectar_banco()
+
+    try:
+        cursor = conexao.cursor(dictionary=True)
+        cursor.execute("select e.mac_address as mac, cm.identificador as componente, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'")
+        limites = cursor.fetchall()
+        cursor.close()
+
+        return pd.DataFrame(limites, columns=["mac", "componente", "limite_max"])
 
     finally:
         conexao.close()
@@ -155,21 +169,19 @@ def vazio(valor):
     return valor is None or (isinstance(valor, float) and math.isnan(valor))
 
 
-def classificar_situacao(pico_cpu, pico_ram):
-    necessidade = max(pico_cpu, pico_ram) * (1 + FOLGA)
-
-    if necessidade < ALERTA:
-        return "Superdimensionado"
-    if necessidade >= 100:
+def classificar_situacao(pico_cpu, pico_ram, limite_cpu, limite_ram):
+    if pico_cpu >= limite_cpu or pico_ram >= limite_ram:
         return "No limite"
+    if max(pico_cpu, pico_ram) < SUPERDIMENSIONADO:
+        return "Superdimensionado"
     return "Adequado"
 
 
-def calcular_ociosa(pico_ram, ram_total_gb, preco_por_gb):
+def calcular_ociosa(pico_ram, limite_ram, ram_total_gb, preco_por_gb):
     if vazio(ram_total_gb) or vazio(preco_por_gb):
         return None
 
-    necessaria_gb = pico_ram / 100 * (1 + FOLGA) * ram_total_gb
+    necessaria_gb = pico_ram / limite_ram * ram_total_gb
     necessaria_gb = math.ceil(necessaria_gb / MULTIPLO_RAM_GB) * MULTIPLO_RAM_GB
     ociosa_gb = max(ram_total_gb - necessaria_gb, 0)
 
@@ -183,8 +195,8 @@ def serie_semanal(resumos_mac_comp):
     return resumos_mac_comp.groupby(semana)["pico"].max().sort_index().tolist()
 
 
-def prever_limite(serie, hoje):
-    if serie and serie[-1] >= LIMITE:
+def prever_limite(serie, limite, hoje):
+    if serie and serie[-1] >= limite:
         return True, hoje
 
     if len(serie) < MIN_SEMANAS_REGRESSAO:
@@ -197,10 +209,13 @@ def prever_limite(serie, hoje):
         return False, None
 
     atual = inclinacao * x[-1] + intercepto
-    semanas = (LIMITE - atual) / inclinacao
+    semanas = (limite - atual) / inclinacao
 
     if semanas <= 0:
         return True, hoje
+
+    if semanas > PREVISAO_MAXIMA_MESES * 30 / 7:
+        return False, None
 
     return False, hoje + timedelta(weeks=float(semanas))
 
@@ -234,10 +249,12 @@ def demanda_hospital(terminais, ram_essencial, threads_essencial):
     for terminal in terminais:
         if vazio(terminal["ram_total_gb"]) or vazio(terminal["cpu_threads"]):
             return None
+        if vazio(terminal["limite"]["ram"]) or vazio(terminal["limite"]["cpu"]):
+            return None
 
     for terminal in terminais:
-        ram_necessaria = terminal["pico"]["ram"] / 100 * (1 + FOLGA) * terminal["ram_total_gb"]
-        threads_necessarias = terminal["pico"]["cpu"] / 100 * (1 + FOLGA) * terminal["cpu_threads"]
+        ram_necessaria = terminal["pico"]["ram"] / terminal["limite"]["ram"] * terminal["ram_total_gb"]
+        threads_necessarias = terminal["pico"]["cpu"] / terminal["limite"]["cpu"] * terminal["cpu_threads"]
 
         if ram_necessaria > ram_essencial or threads_necessarias > threads_essencial:
             return "alta"
@@ -305,7 +322,7 @@ def buscar_precos(catalogo, avisos):
     return precos
 
 
-def prever_compras(dados, precos, meses, hoje):
+def prever_compras(dados, limites, precos, meses, hoje):
     compras = []
 
     for papel, categoria, item, valor in [
@@ -314,10 +331,11 @@ def prever_compras(dados, precos, meses, hoje):
         ("cpu_pct", "CPU", "CPU no limite · avaliar Plus", None),
     ]:
         linhas = dados[dados["componente"] == COMPONENTES[papel]]
-        if linhas.empty:
+        limite = limites[papel.replace("_pct", "")]
+        if linhas.empty or limite is None:
             continue
 
-        agora, data = prever_limite(serie_semanal(linhas), hoje)
+        agora, data = prever_limite(serie_semanal(linhas), limite, hoje)
         if data is None:
             continue
 
@@ -337,7 +355,7 @@ def prever_compras(dados, precos, meses, hoje):
     return compras
 
 
-def montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, avisos):
+def montar_terminal(equipamento, dados, limites_mac, nomes_hospitais, precos, meses, hoje, avisos):
     nome = f"Terminal {int(equipamento['id']):03d}"
 
     def pico(papel):
@@ -348,7 +366,12 @@ def montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, av
         linhas = dados[dados["componente"] == COMPONENTES[papel]].sort_values("data")
         return None if linhas.empty else numero(linhas["ultimo"].iloc[-1])
 
+    def limite(papel):
+        linhas = limites_mac[limites_mac["componente"] == COMPONENTES[papel]]
+        return None if linhas.empty else numero(linhas["limite_max"].iloc[0])
+
     picos = {"cpu": pico("cpu_pct"), "ram": pico("ram_pct"), "disco": pico("disco_pct")}
+    limites = {"cpu": limite("cpu_pct"), "ram": limite("ram_pct"), "disco": limite("disco_pct")}
     ram_total = total("ram_total_gb")
     if ram_total is None:
         avisos.append(f"{nome} sem RAM total coletada")
@@ -356,16 +379,18 @@ def montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, av
     situacao = None
     if picos["cpu"] is None or picos["ram"] is None:
         avisos.append(f"{nome} sem CPU ou RAM coletada")
+    elif limites["cpu"] is None or limites["ram"] is None:
+        avisos.append(f"{nome} sem limite de CPU ou RAM cadastrado na equip_comp")
     else:
-        situacao = classificar_situacao(picos["cpu"], picos["ram"])
+        situacao = classificar_situacao(picos["cpu"], picos["ram"], limites["cpu"], limites["ram"])
 
     ociosa = None
     if situacao == "Superdimensionado":
-        ociosa = calcular_ociosa(picos["ram"], ram_total, precos["por_gb"])
+        ociosa = calcular_ociosa(picos["ram"], limites["ram"], ram_total, precos["por_gb"])
     elif situacao is not None:
         ociosa = 0.0
 
-    compras = prever_compras(dados, precos, meses, hoje)
+    compras = prever_compras(dados, limites, precos, meses, hoje)
 
     return {
         "id": int(equipamento["id"]),
@@ -377,6 +402,7 @@ def montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, av
         "ram_total_gb": ram_total,
         "disco_total_gb": total("disco_total_gb"),
         "pico": picos,
+        "limite": limites,
         "situacao": situacao,
         "ociosa": ociosa,
         "proxima_acao": compras[0] if compras else None,
@@ -436,7 +462,7 @@ def montar_hospitais(terminais, resumos, nomes_hospitais, catalogo):
     return hospitais
 
 
-def montar_painel(resumos, equipamentos, hospitais, catalogo, hoje):
+def montar_painel(resumos, equipamentos, hospitais, catalogo, limites, hoje):
     avisos = []
 
     if resumos.empty:
@@ -455,8 +481,9 @@ def montar_painel(resumos, equipamentos, hospitais, catalogo, hoje):
     terminais = []
     for _, equipamento in equipamentos.sort_values("id").iterrows():
         dados = resumos[resumos["mac"].str.upper() == str(equipamento["mac"]).upper()]
+        limites_mac = limites[limites["mac"].str.upper() == str(equipamento["mac"]).upper()]
         if not dados.empty:
-            terminais.append(montar_terminal(equipamento, dados, nomes_hospitais, precos, meses, hoje, avisos))
+            terminais.append(montar_terminal(equipamento, dados, limites_mac, nomes_hospitais, precos, meses, hoje, avisos))
 
     sem_precos = precos["ram"] is None or precos["disco"] is None
     mensal, gasto_por_hospital = montar_gastos(terminais, nomes_hospitais, hoje)
@@ -563,10 +590,11 @@ def executar_financeiro(hoje):
     equipamentos = buscar_equipamentos()
     hospitais = buscar_hospitais()
     catalogo = buscar_catalogo()
+    limites = buscar_limites()
 
     for id_empresa, terminais in equipamentos.groupby("id_empresa"):
         resumos = ler_resumos(id_empresa, hoje)
-        painel = montar_painel(resumos, terminais, hospitais, catalogo, hoje)
+        painel = montar_painel(resumos, terminais, hospitais, catalogo, limites, hoje)
         salvar_painel(id_empresa, painel)
 
 
@@ -599,6 +627,7 @@ def lambda_handler(event, context):
     equipamentos = buscar_equipamentos()
     hospitais = buscar_hospitais()
     catalogo = buscar_catalogo()
+    limites = buscar_limites()
 
     for id_empresa, dia in sorted(alterados):
         terminais = equipamentos[equipamentos["id_empresa"] == id_empresa]
@@ -607,7 +636,7 @@ def lambda_handler(event, context):
     for id_empresa in sorted({id_empresa for id_empresa, _ in alterados}):
         terminais = equipamentos[equipamentos["id_empresa"] == id_empresa]
         resumos = ler_resumos(id_empresa, hoje)
-        painel = montar_painel(resumos, terminais, hospitais, catalogo, hoje)
+        painel = montar_painel(resumos, terminais, hospitais, catalogo, limites, hoje)
         salvar_painel(id_empresa, painel)
 
     return {"statusCode": 200, "body": f"{len(alterados)} dia(s) atualizado(s)"}
