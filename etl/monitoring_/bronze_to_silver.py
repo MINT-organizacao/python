@@ -5,10 +5,12 @@ from io import BytesIO
 from dotenv import load_dotenv
 import time
 import mysql.connector
+from datetime import datetime
 
 load_dotenv()
 
 NOME_BUCKET = os.getenv("NOME_BUCKET")
+print(f"Bucket: {NOME_BUCKET}")
 s3 = boto3.client("s3")
 
 
@@ -18,7 +20,8 @@ def conectar_banco():
         host=os.getenv("DB_HOST"),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
-        database=os.getenv("DB_DATABASE")
+        database=os.getenv("DB_DATABASE"),
+        port= os.getenv("DB_PORT")
     )
 
     return conexao
@@ -29,12 +32,15 @@ def conectar_banco():
 def buscar_arquivos_bronze():
     arquivos = []
 
+    hoje = datetime.now().strftime("%Y/%m/%d")
+    prefixo_hoje = f"bucket-bronze/{hoje}/"
+    
     resposta = s3.get_paginator("list_objects_v2")
 
     # procura os arquivos da Bronze
     for pagina in resposta.paginate(
         Bucket=NOME_BUCKET,
-        Prefix="bucket-bronze/"
+        Prefix=prefixo_hoje
     ):
         for objeto in pagina.get("Contents", []):
             caminho = objeto["Key"]
@@ -53,23 +59,33 @@ def buscar_arquivos_bronze():
 def tratar_dados(caminho_csv):
     arquivo = s3.get_object(Bucket=NOME_BUCKET, Key=caminho_csv)
 
-    df = pd.read_csv(BytesIO(arquivo["Body"].read()), sep=";") #le o csv e tranforma em data.frame
+    df = pd.read_csv(BytesIO(arquivo["Body"].read()), sep=";") 
+
+    # --- DEBUG ---
+    print("COLUNAS LIDAS:", df.columns.tolist())
+    print("PRIMEIRA LINHA ANTES DO MELT:")
+    print(df.head(1).to_dict('records'))
+    # -------------
 
     df = df.melt(
-        id_vars=["mac", "horario"], #colunas que vao ser fixas
-        var_name="componente", #nome da coluna que guarda o comp
-        value_name="valor" #nome da coluna que guarda valor
+        id_vars=["mac", "horario"], 
+        var_name="componente", 
+        value_name="valor" 
     )
 
-    df["horario"] = pd.to_datetime(df["horario"], errors="coerce") #deixa horario padrao
-    df["valor"] = pd.to_numeric(df["valor"], errors="coerce") #garante q tudo é numero
+    df["horario"] = pd.to_datetime(df["horario"], errors="coerce") 
+    df["valor"] = pd.to_numeric(df["valor"], errors="coerce") 
 
-    df = df.dropna() #remove coleta invalida
-    df = df.drop_duplicates() #remove duplicado
+    # --- DEBUG ---
+    print("QUANTIDADE DE NaNs EM 'valor':", df["valor"].isna().sum())
+    print("QUANTIDADE DE NaNs EM 'horario':", df["horario"].isna().sum())
+    print("TOTAL DE LINHAS APÓS MELT:", len(df))
+    # -------------
+
+    df = df.dropna() 
+    df = df.drop_duplicates() 
 
     return df
-
-
 
 def montar_caminho_silver(df, caminho_bronze):
 
@@ -206,55 +222,54 @@ def salvar_silver(df, caminho_silver):
 
 
 
+
 def iniciar_tratamento():
-    while True: # mantem ela funcionando
+    while True:
         try:
             arquivos = buscar_arquivos_bronze()
+            print(f"Encontrados {len(arquivos)} arquivos no Bronze.") # <--- NOVO
 
             limites = buscar_limites()
             equipamentos = buscar_equipamentos()
 
             for caminho in arquivos:
-
+                # Filtra só os de hoje para não poluir o log
+                # if "2026/12/01" in caminho:
+                print(f"\n--- Analisando: {caminho} ---") # <--- NOVO
+                
                 dados = tratar_dados(caminho)
 
                 if dados.empty:
+                    print("-> PULOU: dados.empty() (nenhum dado válido lido do CSV)") # <--- NOVO
                     continue
 
-                # add empresa e hospital
-                dados = dados.merge(
-                    equipamentos,
-                    on="mac",
-                    how="left"
-                )
+                dados["mac"] = dados["mac"].str.upper()
 
-                # verifica se achou empr e hosp
+                dados = dados.merge(equipamentos, on="mac", how="left")
+
                 if dados[["id_empresa", "id_hospital"]].isna().any().any():
-                    print("Equipamento sem empresa ou hospital:", caminho)
+                    print("-> PULOU: Equipamento sem empresa ou hospital (merge falhou)") # <--- NOVO
                     continue
 
-                # fala o caminho certo
                 caminho_silver = montar_caminho_silver(dados, caminho)
 
-                # verifica se ja foi tratado
                 if arquivo_ja_processado(caminho_silver):
+                    print(f"-> PULOU: Já existe no Silver: {caminho_silver}") # <--- NOVO
                     continue
 
                 dados = verificar_alertas(dados, limites)
-
                 salvar_silver(dados, caminho_silver)
+                print(f"-> SALVOU: {caminho_silver}") # <--- NOVO
 
             print("verificação finalizada")
             time.sleep(60)
 
-        except KeyboardInterrupt: # se der ctrl + c encerra
+        except KeyboardInterrupt:
             print("tratamento encerrado")
             break
-
-        except Exception as erro: # se tiver algum erro avisa
+        except Exception as erro:
             print(f"erro no tratamento: {erro}")
             time.sleep(60)
-
 
 
 
