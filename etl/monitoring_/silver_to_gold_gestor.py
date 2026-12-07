@@ -118,11 +118,18 @@ def agregar_por_minuto(df, componente_silver):
     if df_comp.empty:
         return [], []
 
-    df_comp["horario"] = pd.to_datetime(df_comp["horario"], errors="coerce")
+    print(f"Linhas para {componente_silver}: {len(df_comp)}")
+    print(f"Horários únicos: {df_comp['horario'].nunique()}")
+    print(f"Primeiros 5 horários: {df_comp['horario'].head().tolist()}")
+
+    # df_comp["horario"] = pd.to_datetime(df_comp["horario"], errors="coerce")
+    df_comp["horario"] = pd.to_datetime(df_comp["horario"], format="%Y-%m-%d %H:%M:%S", errors="coerce")
     df_comp = df_comp.dropna(subset=["horario"])
     if df_comp.empty:
         return [], []
 
+    print(f"Após dropna: {len(df_comp)} linhas")
+    print(f"Minutos únicos: {df_comp['horario'].dt.floor('min').nunique()}")
     df_comp["minuto"] = df_comp["horario"].dt.floor("min")
 
     agregado = (
@@ -255,10 +262,14 @@ def processar_terminal(empresa, hospital, mac, data_str, componentes_visiveis):
     if not keys:
         print(f"[{mac}] Sem CSVs no Silver para {data_str}")
         return
-
+    print(f"[{mac}] Encontrados {len(keys)} arquivos no Silver")
     df = ler_csvs_silver(keys)
     if df.empty:
+        print(f"[{mac}] DataFrame vazio após ler os CSVs")
         return
+
+    print(f"[{mac}] Total de linhas no DataFrame: {len(df)}")
+    print(f"[{mac}] Componentes únicos: {df['componente'].unique()}")
 
     for comp in componentes_visiveis:
         nome_banco = comp["nome_banco"]
@@ -266,6 +277,8 @@ def processar_terminal(empresa, hospital, mac, data_str, componentes_visiveis):
         nome_amigavel = comp["nome_amigavel"]
 
         timestamps, uso_real = agregar_por_minuto(df, nome_silver)
+
+        print(f"[{mac}] Componente {nome_banco}: {len(timestamps)} timestamps encontrados")
         
         if not uso_real:
             print(f"[{mac}] Sem dados para {nome_banco} (tentou buscar como {nome_silver})")
@@ -285,7 +298,8 @@ def processar_terminal(empresa, hospital, mac, data_str, componentes_visiveis):
 def iniciar():
     while True:
         try:
-            hoje = datetime.now().strftime("%Y/%m/%d")
+            # hoje = datetime.now().strftime("%Y/%m/%d")
+            hoje = "2026/12/04"
             componentes_visiveis = buscar_componentes_visiveis()
             terminais = listar_todos_terminais()
 
