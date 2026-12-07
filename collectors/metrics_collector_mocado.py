@@ -19,9 +19,12 @@ MESES = 6
 
 DATA_CORTE = datetime(2026, 12, 4)
 
-MAX_ARQUIVOS = 1080
-ARQUIVOS_POR_MES = 10
+# NOVA REGRA: 5 hospitais x 2 terminais = 10 terminais; 10 x 6 meses x 3 arquivos = 180 arquivos
+MAX_ARQUIVOS = 180
+ARQUIVOS_POR_MES = 3
 CAPTURAS_POR_ARQUIVO = 5
+NUM_HOSPITAIS = 5
+TERMINAIS_POR_HOSPITAL = 2
 
 s3_client = boto3.client(
     "s3",
@@ -88,6 +91,51 @@ def buscar_equipamentos():
     conexao.close()
 
     return hospitais, equipamentos
+
+
+def buscar_equipamento_por_id(id_equipamento):
+    # Usada só pelo bloco adicional: o equipamento pode não ser simulado (MAC 02:00:00:00:%).
+    conexao = mysql.connector.connect(
+        host=os.getenv("DB_HOST"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database=os.getenv("DB_DATABASE")
+    )
+
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT
+            id,
+            fk_empresa,
+            fk_hospital,
+            mac_address
+        FROM equipamento
+        WHERE id = %s
+    """, (id_equipamento,))
+
+    equipamento = cursor.fetchone()
+
+    if equipamento is not None:
+        cursor.execute("""
+            SELECT
+                cm.identificador,
+                ec.limite_min,
+                ec.limite_max
+            FROM componente_monitorado cm
+            JOIN equip_comp ec
+                ON cm.id = ec.fk_componente
+            WHERE ec.fk_equipamento = %s
+            AND ec.situacao = 'ativo'
+            ORDER BY cm.id
+        """, (equipamento["id"],))
+
+        equipamento["componentes"] = cursor.fetchall()
+
+    cursor.close()
+    conexao.close()
+
+    return equipamento
 
 
 def preparar_faixas(componente):
@@ -280,7 +328,14 @@ def contar_alertas(dados, componentes):
 
 def sortear_datas(mes, quantidade, agora, garantir_primeira):
     inicio = mes.start_time.to_pydatetime()
-    segundos_por_faixa = mes.days_in_month * 86400 // quantidade
+    # NOVA REGRA: no mês corrente (parcial) as faixas cobrem só até "agora",
+    # para que todos os arquivos do mês caibam e o total seja exatamente o previsto.
+    # Nos meses completos o valor é o mesmo de antes (dias do mês * 86400).
+    total_segundos = min(
+        mes.days_in_month * 86400,
+        int((agora - inicio).total_seconds())
+    )
+    segundos_por_faixa = total_segundos // quantidade
     duracao = timedelta(seconds=(CAPTURAS_POR_ARQUIVO - 1) * 2)
     datas = []
     for indice in range(quantidade):
@@ -305,6 +360,30 @@ def iniciar_simulacao():
         for equipamento in equipamentos
         if equipamento["componentes"]
     ]
+
+    # NOVA REGRA: 5 hospitais, 2 terminais por hospital (10 terminais ao todo)
+    hospitais_selecionados = sorted(
+        {equipamento["fk_hospital"] for equipamento in equipamentos}
+    )[:NUM_HOSPITAIS]
+    if len(hospitais_selecionados) < NUM_HOSPITAIS:
+        raise ValueError(
+            f"Esperados {NUM_HOSPITAIS} hospitais com terminais simulados; "
+            f"encontrados {len(hospitais_selecionados)}."
+        )
+    equipamentos_selecionados = []
+    for id_hospital_sel in hospitais_selecionados:
+        do_hospital = [
+            equipamento
+            for equipamento in equipamentos
+            if equipamento["fk_hospital"] == id_hospital_sel
+        ][:TERMINAIS_POR_HOSPITAL]
+        if len(do_hospital) < TERMINAIS_POR_HOSPITAL:
+            raise ValueError(
+                f"Hospital {id_hospital_sel} tem menos de {TERMINAIS_POR_HOSPITAL} terminais simulados."
+            )
+        equipamentos_selecionados += do_hospital
+    equipamentos = equipamentos_selecionados
+    hospitais = [h for h in hospitais if h in hospitais_selecionados]
 
     if not hospitais:
         raise ValueError("Nenhum hospital encontrado para a empresa.")
@@ -510,6 +589,126 @@ def iniciar_simulacao():
             f"Hospital {hospital} | "
             f"{mes}: {quantidade} alertas"
         )
+
+    # === INÍCIO DO BLOCO ADICIONAL: arquivos extras do terminal 1 (empresa 1 / hospital 1) ===
+    ID_EMPRESA_EXTRA = 1
+    ID_HOSPITAL_EXTRA = 1
+    ID_TERMINAL_EXTRA = 1
+    QUANTIDADE_ARQUIVOS_EXTRAS = 12      # regra anterior: 12 arquivos, 1 minuto entre eles
+    HORAS_RECENTES = 9                   # NOVA REGRA: últimas 9 horas
+    MINUTOS_SCRIPTS_RECENTES = (0, 30)   # NOVA REGRA: 2 "scripts" por hora -> 9 x 2 = 18 arquivos
+
+    equipamento_extra = next(
+        (e for e in equipamentos if e["id"] == ID_TERMINAL_EXTRA),
+        None
+    )
+
+    if equipamento_extra is None:
+        # Ex.: terminal 1 é a máquina real, fora da lista de simulados
+        equipamento_extra = buscar_equipamento_por_id(ID_TERMINAL_EXTRA)
+        if equipamento_extra is not None:
+            for componente in equipamento_extra["componentes"]:
+                preparar_faixas(componente)
+
+    if (
+        equipamento_extra is None
+        or equipamento_extra["fk_empresa"] != ID_EMPRESA_EXTRA
+        or equipamento_extra["fk_hospital"] != ID_HOSPITAL_EXTRA
+        or not equipamento_extra["componentes"]
+    ):
+        raise ValueError(
+            "Equipamento (empresa 1, hospital 1, terminal 1) não encontrado "
+            "ou sem componentes ativos."
+        )
+
+    # Dia mais recente da simulação: DATA_CORTE é o limite exclusivo (04/12/2026) -> 03/12/2026
+    dia_extra = DATA_CORTE - timedelta(days=1)
+    inicio_extra = dia_extra.replace(hour=12, minute=0, second=0, microsecond=0)
+
+    # NOVA REGRA: as últimas 9 horas antes do corte (15:00 a 23:59 de 03/12/2026)
+    inicio_recentes = DATA_CORTE - timedelta(hours=HORAS_RECENTES)
+
+    mes_extra = pd.Period(dia_extra, freq="M")
+    mac_extra = equipamento_extra["mac_address"]
+
+    # Mesma derivação de fatores da simulação histórica (sorteio por MAC / hospital)
+    fator_hospital_extra = random.Random(f"hospital-{ID_HOSPITAL_EXTRA}").uniform(0.5, 2.0)
+    sorteio_extra = random.Random(mac_extra)
+    fator_terminal_extra = sorteio_extra.uniform(0.5, 1.5)
+    componente_critico_extra = sorteio_extra.choice(equipamento_extra["componentes"])["identificador"]
+    fator_mes_extra = random.Random(f"{mes_extra}-{ID_HOSPITAL_EXTRA}").uniform(0.4, 1.8)
+
+    arquivos_adicionais = []
+
+    # Regra anterior: 12 arquivos, cada um começando 1 minuto depois do anterior
+    for indice_extra in range(QUANTIDADE_ARQUIVOS_EXTRAS):
+        arquivos_adicionais.append(
+            ("1 minuto", inicio_extra + timedelta(minutes=indice_extra))
+        )
+
+    # NOVA REGRA: 1 arquivo por hora em cada um dos 2 scripts, nas últimas 9 horas (18 arquivos)
+    for hora_extra in range(HORAS_RECENTES):
+        for minuto_script in MINUTOS_SCRIPTS_RECENTES:
+            arquivos_adicionais.append(
+                (
+                    "ultimas horas",
+                    inicio_recentes + timedelta(hours=hora_extra, minutes=minuto_script)
+                )
+            )
+
+    print("\n================================")
+    print("ARQUIVOS ADICIONAIS (EMPRESA 1 / HOSPITAL 1 / TERMINAL 1)")
+    print("================================")
+
+    arquivos_extras = 0
+    capturas_extras = 0
+    alertas_extras = 0
+    arquivos_extras_por_grupo = {}
+
+    for grupo, data_captura in arquivos_adicionais:
+
+        random.seed(f"leituras-{mac_extra}-{data_captura}")
+
+        dados = coletar_dados(
+            equipamento_extra,
+            data_captura,
+            fator_hospital_extra,
+            fator_terminal_extra,
+            fator_mes_extra,
+            componente_critico_extra,
+            False
+        )
+
+        salvar_dados(
+            dados,
+            equipamento_extra,
+            dados["horario"].iloc[-1]  # mesma regra de nomeação dos arquivos originais
+        )
+
+        quantidade_alertas = contar_alertas(
+            dados,
+            equipamento_extra["componentes"]
+        )
+
+        arquivos_extras += 1
+        capturas_extras += len(dados)
+        alertas_extras += quantidade_alertas
+        arquivos_extras_por_grupo[grupo] = arquivos_extras_por_grupo.get(grupo, 0) + 1
+
+        print(
+            f"Arquivo extra {arquivos_extras} ({grupo}) | "
+            f"Hospital {ID_HOSPITAL_EXTRA} | "
+            f"{mac_extra} | "
+            f"Início: {data_captura.strftime('%d/%m/%Y %H:%M:%S')} | "
+            f"Alertas: {quantidade_alertas}"
+        )
+
+    print("\nTotal de arquivos adicionais:", arquivos_extras)
+    for grupo, quantidade in arquivos_extras_por_grupo.items():
+        print(f"  {grupo}: {quantidade}")
+    print("Total de capturas adicionais:", capturas_extras)
+    print("Total de alertas adicionais:", alertas_extras)
+    # === FIM DO BLOCO ADICIONAL ===
 
 
 if __name__ == "__main__":
