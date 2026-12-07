@@ -3,21 +3,29 @@ import numpy as np
 import boto3
 import json
 import math
+import logging
 import os
-import time
 from io import BytesIO
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from urllib.parse import unquote_plus
-from dotenv import load_dotenv
+from botocore.config import Config
 import mysql.connector
 
-BASE = Path(__file__).resolve().parents[2]
-load_dotenv(BASE / ".env")
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
 
-NOME_BUCKET = os.getenv("NOME_BUCKET")
+NOME_BUCKET = os.environ["NOME_BUCKET"]
 PREFIXO_SILVER = os.getenv("SILVER_PREFIX_FINAN", "bucket-silver/")
-s3 = boto3.client("s3")
+LEITURAS_PARALELAS = 16
+MARGEM_LAMBDA_MS = 180000
+FUSO_BR = timezone(timedelta(hours=-3))
+
+s3 = boto3.client(
+    "s3",
+    config=Config(connect_timeout=5, read_timeout=15, retries={"max_attempts": 2},
+                  max_pool_connections=LEITURAS_PARALELAS),
+)
 
 GOLD_RESUMO = "bucket-gold/monitoramento/financeiro/resumo_diario"
 GOLD_PAINEL = "bucket-gold/monitoramento/dashboard-financeiro"
@@ -41,42 +49,57 @@ COMPONENTES = {
 
 def conectar_banco():
     conexao = mysql.connector.connect(
-        host=os.getenv("DB_HOST"),
-        port=int(os.getenv("DB_PORT", 3306)),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
-        database=os.getenv("DB_DATABASE")
+        host=os.environ["DB_HOST"],
+        port=int(os.getenv("DB_PORT", "3306")),
+        user=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        database=os.environ["DB_DATABASE"],
+        connection_timeout=5
     )
 
     return conexao
 
 
-def buscar_equipamentos():
-    conexao = conectar_banco()
-
+def consultar(conexao, sql, colunas=None):
+    cursor = conexao.cursor(dictionary=True)
     try:
-        cursor = conexao.cursor(dictionary=True)
-        cursor.execute("select id, mac_address as mac, fk_empresa as id_empresa, fk_hospital as id_hospital from equipamento")
-        equipamentos = cursor.fetchall()
-        cursor.close()
-
-        return pd.DataFrame(equipamentos, columns=["id", "mac", "id_empresa", "id_hospital"])
-
+        cursor.execute(sql)
+        linhas = cursor.fetchall()
     finally:
-        conexao.close()
-
-
-def buscar_limites():
-    conexao = conectar_banco()
-
-    try:
-        cursor = conexao.cursor(dictionary=True)
-        cursor.execute("select e.mac_address as mac, cm.identificador as componente, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'")
-        limites = cursor.fetchall()
         cursor.close()
 
-        return pd.DataFrame(limites, columns=["mac", "componente", "limite_max"])
+    if colunas is None:
+        return pd.DataFrame(linhas)
+    return pd.DataFrame(linhas, columns=colunas)
 
+
+def buscar_equipamentos(conexao):
+    return consultar(conexao, "select id, mac_address as mac, fk_empresa as id_empresa, fk_hospital as id_hospital from equipamento",
+                     ["id", "mac", "id_empresa", "id_hospital"])
+
+
+def buscar_limites(conexao):
+    return consultar(conexao, "select e.mac_address as mac, cm.identificador as componente, ec.limite_max from equip_comp ec join equipamento e on ec.fk_equipamento = e.id join componente_monitorado cm on ec.fk_componente = cm.id where ec.situacao = 'ativo'",
+                     ["mac", "componente", "limite_max"])
+
+
+def buscar_hospitais(conexao):
+    return consultar(conexao, "select id, nome from hospital", ["id", "nome"])
+
+
+def buscar_catalogo(conexao):
+    try:
+        return consultar(conexao, "select configuracao, categoria, nome, capacidade, preco, loja, link, consultado_em from catalogo_componente")
+    except mysql.connector.Error as erro:
+        logger.warning("Catálogo de preços indisponível: %s", erro)
+        return pd.DataFrame()
+
+
+def carregar_cadastro():
+    conexao = conectar_banco()
+    try:
+        return (buscar_equipamentos(conexao), buscar_hospitais(conexao),
+                buscar_catalogo(conexao), buscar_limites(conexao))
     finally:
         conexao.close()
 
@@ -96,15 +119,17 @@ def ler_arquivo_silver(caminho):
     return pd.read_csv(BytesIO(resposta["Body"].read()), sep=";")
 
 
-def arquivo_existe(caminho):
-    try:
-        s3.head_object(Bucket=NOME_BUCKET, Key=caminho)
-        return True
+def ler_varios(caminhos):
+    with ThreadPoolExecutor(max_workers=LEITURAS_PARALELAS) as executor:
+        return list(executor.map(ler_arquivo_silver, caminhos))
 
-    except s3.exceptions.ClientError as erro:
-        if erro.response["Error"]["Code"] in ["404", "NoSuchKey", "NotFound"]:
-            return False
-        raise
+
+def listar_chaves(prefixo):
+    chaves = []
+    for pagina in s3.get_paginator("list_objects_v2").paginate(Bucket=NOME_BUCKET, Prefix=prefixo):
+        for objeto in pagina.get("Contents", []):
+            chaves.append(objeto["Key"])
+    return chaves
 
 
 def resumir_dia(dados):
@@ -126,29 +151,31 @@ def resumir_dia(dados):
     return resumo
 
 
-def atualizar_resumos(hoje):
-    equipamentos = buscar_equipamentos()
-
+def atualizar_resumos(hoje, equipamentos, tempo_restante=None):
     for id_empresa, terminais in equipamentos.groupby("id_empresa"):
+        existentes = set(listar_chaves(f"{GOLD_RESUMO}/empresa_{id_empresa}/"))
+
         for i in range(JANELA_DIAS):
             dia = hoje - timedelta(days=i)
             caminho = caminho_resumo(id_empresa, dia)
 
-            if dia < hoje - timedelta(days=1) and arquivo_existe(caminho):
+            if dia < hoje - timedelta(days=1) and caminho in existentes:
                 continue
+
+            if tempo_restante is not None and tempo_restante() < MARGEM_LAMBDA_MS:
+                logger.warning("Tempo da Lambda acabando: os dias que faltam ficam para a próxima execução")
+                return
 
             resumir_dia_empresa(id_empresa, terminais, dia)
 
 
 def resumir_dia_empresa(id_empresa, terminais, dia):
-    partes = []
+    chaves = []
     for _, terminal in terminais.iterrows():
         prefixo = prefixo_dia(PREFIXO_SILVER, id_empresa, terminal["id_hospital"], terminal["mac"], dia)
+        chaves += [chave for chave in listar_chaves(prefixo) if chave.endswith(".csv")]
 
-        for pagina in s3.get_paginator("list_objects_v2").paginate(Bucket=NOME_BUCKET, Prefix=prefixo):
-            for objeto in pagina.get("Contents", []):
-                if objeto["Key"].endswith(".csv"):
-                    partes.append(ler_arquivo_silver(objeto["Key"]))
+    partes = ler_varios(chaves)
 
     if not partes:
         return
@@ -162,7 +189,7 @@ def resumir_dia_empresa(id_empresa, terminais, dia):
         Body=resumo.to_csv(index=False, sep=";").encode("utf-8")
     )
 
-    print("Resumo salvo:", caminho)
+    logger.info("Resumo salvo: %s", caminho)
 
 
 def vazio(valor):
@@ -503,7 +530,7 @@ def montar_painel(resumos, equipamentos, hospitais, catalogo, limites, hoje):
         precos_consultados_em = pd.to_datetime(catalogo["consultado_em"]).max().strftime("%Y-%m-%d")
 
     return {
-        "gerado_em": datetime.now().isoformat(timespec="seconds"),
+        "gerado_em": datetime.now(FUSO_BR).isoformat(timespec="seconds"),
         "dias_base": int(resumos["dia"].nunique()),
         "precos_consultados_em": precos_consultados_em,
         "kpis": {
@@ -524,51 +551,15 @@ def montar_painel(resumos, equipamentos, hospitais, catalogo, limites, hoje):
 
 
 def ler_resumos(id_empresa, hoje):
-    partes = []
+    existentes = set(listar_chaves(f"{GOLD_RESUMO}/empresa_{id_empresa}/"))
+    janela = [caminho_resumo(id_empresa, hoje - timedelta(days=i)) for i in range(JANELA_DIAS)]
 
-    for i in range(JANELA_DIAS):
-        caminho = caminho_resumo(id_empresa, hoje - timedelta(days=i))
-        if arquivo_existe(caminho):
-            partes.append(ler_arquivo_silver(caminho))
+    partes = ler_varios([caminho for caminho in janela if caminho in existentes])
 
     if not partes:
         return pd.DataFrame()
 
     return pd.concat(partes, ignore_index=True)
-
-
-def buscar_hospitais():
-    conexao = conectar_banco()
-
-    try:
-        cursor = conexao.cursor(dictionary=True)
-        cursor.execute("select id, nome from hospital")
-        hospitais = cursor.fetchall()
-        cursor.close()
-
-        return pd.DataFrame(hospitais, columns=["id", "nome"])
-
-    finally:
-        conexao.close()
-
-
-def buscar_catalogo():
-    conexao = conectar_banco()
-
-    try:
-        cursor = conexao.cursor(dictionary=True)
-        cursor.execute("select configuracao, categoria, nome, capacidade, preco, loja, link, consultado_em from catalogo_componente")
-        catalogo = cursor.fetchall()
-        cursor.close()
-
-        return pd.DataFrame(catalogo)
-
-    except mysql.connector.Error as erro:
-        print("Catálogo de preços indisponível:", erro)
-        return pd.DataFrame()
-
-    finally:
-        conexao.close()
 
 
 def salvar_painel(id_empresa, painel):
@@ -581,16 +572,12 @@ def salvar_painel(id_empresa, painel):
         ContentType="application/json"
     )
 
-    print("Painel salvo:", caminho)
+    logger.info("Painel salvo: %s", caminho)
 
 
-def executar_financeiro(hoje):
-    atualizar_resumos(hoje)
-
-    equipamentos = buscar_equipamentos()
-    hospitais = buscar_hospitais()
-    catalogo = buscar_catalogo()
-    limites = buscar_limites()
+def executar_financeiro(hoje, tempo_restante=None):
+    equipamentos, hospitais, catalogo, limites = carregar_cadastro()
+    atualizar_resumos(hoje, equipamentos, tempo_restante)
 
     for id_empresa, terminais in equipamentos.groupby("id_empresa"):
         resumos = ler_resumos(id_empresa, hoje)
@@ -614,6 +601,12 @@ def ler_chave_silver(chave):
 
 
 def lambda_handler(event, context):
+    if not (event or {}).get("Records"):
+        hoje = datetime.now(FUSO_BR).date()
+        tempo_restante = context.get_remaining_time_in_millis if context is not None else None
+        executar_financeiro(hoje, tempo_restante)
+        return {"statusCode": 200, "body": "Execução completa"}
+
     alterados = set()
     for registro in event.get("Records", []):
         achado = ler_chave_silver(unquote_plus(registro["s3"]["object"]["key"]))
@@ -623,11 +616,8 @@ def lambda_handler(event, context):
     if not alterados:
         return {"statusCode": 200, "body": "Nenhum arquivo do silver no evento"}
 
-    hoje = datetime.now(timezone(timedelta(hours=-3))).date()
-    equipamentos = buscar_equipamentos()
-    hospitais = buscar_hospitais()
-    catalogo = buscar_catalogo()
-    limites = buscar_limites()
+    hoje = datetime.now(FUSO_BR).date()
+    equipamentos, hospitais, catalogo, limites = carregar_cadastro()
 
     for id_empresa, dia in sorted(alterados):
         terminais = equipamentos[equipamentos["id_empresa"] == id_empresa]
@@ -640,24 +630,3 @@ def lambda_handler(event, context):
         salvar_painel(id_empresa, painel)
 
     return {"statusCode": 200, "body": f"{len(alterados)} dia(s) atualizado(s)"}
-
-
-def iniciar_financeiro():
-    while True:
-        try:
-            print("Iniciando Silver to Gold financeiro...")
-            executar_financeiro(date.today())
-            print("Silver to Gold financeiro finalizado!")
-            time.sleep(3600)
-
-        except KeyboardInterrupt:
-            print("Silver to Gold financeiro encerrado")
-            break
-
-        except Exception as erro:
-            print(f"erro no Silver to Gold financeiro: {erro}")
-            time.sleep(3600)
-
-
-if __name__ == "__main__":
-    iniciar_financeiro()
