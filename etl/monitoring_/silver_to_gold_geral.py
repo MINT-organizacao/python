@@ -69,10 +69,10 @@ def salvar_gold(dados, caminho_silver):
 
     partes = caminho_silver.split("/")
 
-    empresa = int(dados["id_empresa"].iloc[0])
-    hospital = int(dados["id_hospital"].iloc[0])
+    # empresa = int(dados["id_empresa"].iloc[0])
+    # hospital = int(dados["id_hospital"].iloc[0])
 
-    mac = partes[3]
+    mac = partes[3].replace(":", "-")
     ano = partes[4]
     mes = partes[5]
     dia = partes[6]
