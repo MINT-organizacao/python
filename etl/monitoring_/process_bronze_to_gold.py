@@ -174,7 +174,8 @@ def processar_gold_alertas(empresa, hospital, mac, data_str):
 if __name__ == "__main__":
     while True:
         try:
-            hoje = datetime.now().strftime("%Y/%m/%d")
+            # hoje = datetime.now().strftime("%Y/%m/%d")
+            hoje = "2026/12/04"
             print(f"\n--- Processando dia: {hoje} ---")
             
             terminais = listar_todos_terminais()
