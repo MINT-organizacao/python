@@ -126,17 +126,17 @@ def gerar_processos(mac, id_hospital, data_hora, valor_total_cpu, valor_total_ra
     if random.random() < 0.05:
         ativos.append(random.choice(PROCESSOS_CRITICOS))
 
-    # Define os pesos de cada processo para distribuir o total
+    # Define os pesos de cada processo
     pesos = {}
     for nome in ativos:
         if nome in ["dicom_viewer.exe", "dicom_render.exe", "orthanc_client.exe"]:
             pesos[nome] = random.uniform(0.2, 0.4) # DICOM usa 20-40%
         elif nome in ["chrome.exe", "firefox.exe"]:
-            pesos[nome] = random.uniform(0.05, 0.1) # Chrome usa 5-10%
+            pesos[nome] = random.uniform(0.05, 0.1)
         elif nome in ["telemetria_srv.exe", "pacs_sync.exe"]:
-            pesos[nome] = random.uniform(0.05, 0.15) # Telemetria usa 5-15%
+            pesos[nome] = random.uniform(0.05, 0.15)
         else:
-            pesos[nome] = random.uniform(0.01, 0.05) # Outros usam pouco
+            pesos[nome] = random.uniform(0.01, 0.05)
             
     # Normaliza os pesos para que a soma seja 1
     soma_pesos = sum(pesos.values())
@@ -155,9 +155,9 @@ def gerar_processos(mac, id_hospital, data_hora, valor_total_cpu, valor_total_ra
                 cpu = 0.0
                 mem = 0.0
             else:
-                # A CPU e RAM de cada processo é uma fração do total
-                cpu = valor_total_cpu * pesos[nome] * random.uniform(0.8, 1.2) # Variação de 20%
-                mem = valor_total_ram * pesos[nome] * random.uniform(0.8, 1.2)
+                # CPU e RAM são exatamente proporcionais ao peso (sem variação)
+                cpu = valor_total_cpu * pesos[nome]
+                mem = valor_total_ram * pesos[nome]
                 
             # Garante que não passe do limite máximo
             cpu = min(100.0, max(0.0, cpu))
@@ -172,10 +172,14 @@ def gerar_processos(mac, id_hospital, data_hora, valor_total_cpu, valor_total_ra
                 "status": status,
                 "memoria_usada_pct": f"{mem:.2f}%",
                 "cpu_usada_pct": f"{cpu:.2f}%",
-                # ... resto dos campos ...
+                "qtd_solicitacao_leitura": random.randint(0, 1000),
+                "qtd_solicitacao_escrita": random.randint(0, 1000),
+                "qtd_solicitacao_outros": random.randint(0, 100),
+                "bytes_leitura": random.randint(0, 1000000),
+                "bytes_escrita": random.randint(0, 1000000),
+                "bytes_outros": random.randint(0, 10000)
             })
     return pd.DataFrame(lista)
-
 def salvar_s3(df, prefixo, nome_arquivo):
     csv = df.to_csv(sep=";", index=False, header=True)
     caminho = f"{prefixo}/{nome_arquivo}"
