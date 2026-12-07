@@ -2,19 +2,28 @@ import pandas as pd
 import json
 import boto3
 import os
-from pathlib import Path
-from dotenv import load_dotenv
 from io import StringIO
+import re
 
-# Configurações
-BASE = Path(__file__).resolve().parents[2]
-load_dotenv(BASE / ".env")
+# Carrega o .env apenas na execução local
+if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+    from pathlib import Path
+    from dotenv import load_dotenv
+
+    BASE = Path(__file__).resolve().parents[2]
+    load_dotenv(BASE / ".env")
 
 NOME_BUCKET = os.getenv("NOME_BUCKET")
+
+if not NOME_BUCKET:
+    raise ValueError("Variável NOME_BUCKET não configurada!")
+
+s3 = boto3.client("s3")
 s3 = boto3.client("s3")
 
 BRONZE = "bucket-bronze/jira/"
 SILVER = "bucket-silver/jira/chamados_jira.csv"
+SILVER_HISTORICO = "bucket-silver/jira/historico/"
 
 
 def tratar_chamado(dados):
@@ -22,12 +31,19 @@ def tratar_chamado(dados):
     chamado = dados["chamado"]
     campos = chamado["fields"]
 
-    descricao = campos.get("summary", "")
+    descricao = campos.get("summary") or ""
 
     mac = None
 
-    if "[" in descricao and "]" in descricao:
-        mac = descricao.split("[")[1].split("]")[0]
+    resultado = re.search(
+        r"\b(?:[0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}\b",
+        descricao
+    )
+
+    if resultado:
+        mac = resultado.group().upper()
+        mac = mac.replace("-", "").replace(":", "")
+        mac = ":".join(mac[i:i+2] for i in range(0, 12, 2))
 
     componente = None
 
@@ -117,13 +133,18 @@ def transformar():
         df["data_resolucao"] - df["data_abertura"]
     ).dt.total_seconds() / 60
 
-    df = df.drop_duplicates(subset=["id_chamado"])
+    df = df.sort_values("data_atualizacao", na_position="first")
 
-    # Converte DataFrame em CSV
+    df = df.drop_duplicates(
+        subset=["id_chamado"],
+        keep="last"
+    )
+
+    # converte DataFrame em CSV
     csv_buffer = StringIO()
     df.to_csv(csv_buffer, index=False, sep=";")
 
-    # Envia CSV para Silver no S3
+    # envia CSV Silver no S3
     s3.put_object(
         Bucket=NOME_BUCKET,
         Key=SILVER,
@@ -131,9 +152,36 @@ def transformar():
         ContentType="text/csv"
     )
 
+    # guarda o historico da silver
+    agora = pd.Timestamp.now(tz="America/Sao_Paulo")
+    horario = agora.strftime("%Y-%m-%d_%H-%M-%S")
+    caminho_historico = SILVER_HISTORICO + f"{horario}.csv"
+
+    s3.put_object(
+        Bucket=NOME_BUCKET,
+        Key=caminho_historico,
+        Body=csv_buffer.getvalue().encode("utf-8"),
+        ContentType="text/csv"
+    )
+
     print("Silver gerada:", SILVER)
+    print("Historico salvo:", caminho_historico)
     print("Total de chamados:", len(df))
 
 
-if __name__ == "__main__":
+def lambda_handler(event, context):
+
     transformar()
+
+    return {
+        "statusCode": 200,
+        "body": "Silver atualizada!"
+    }
+
+
+# if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+#     BASE = Path(__file__).resolve().parents[2]
+#     load_dotenv(BASE / ".env")
+
+# NOME_BUCKET = os.getenv("NOME_BUCKET")
+# s3 = boto3.client("s3")

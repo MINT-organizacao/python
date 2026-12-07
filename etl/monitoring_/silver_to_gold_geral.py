@@ -4,6 +4,7 @@ import boto3
 import os
 from io import BytesIO
 from dotenv import load_dotenv
+import time
 
 load_dotenv()
 
@@ -69,18 +70,18 @@ def salvar_gold(dados, caminho_silver):
 
     partes = caminho_silver.split("/")
 
-    empresa = int(dados["id_empresa"].iloc[0])
-    hospital = int(dados["id_hospital"].iloc[0])
+    # empresa = int(dados["id_empresa"].iloc[0])
+    # hospital = int(dados["id_hospital"].iloc[0])
 
-    mac = partes[3]
+    mac = partes[3].replace(":", "-")
     ano = partes[4]
     mes = partes[5]
     dia = partes[6]
     arquivo = partes[7].replace(".csv", ".json")
 
-    nome_arquivo = f"hospital_{hospital}_{mac}_{arquivo}"
+    nome_arquivo = f"{mac}_{arquivo}"
 
-    caminho_gold = f"bucket-gold/empresa_{empresa}/geral/{ano}/{mes}/{dia}/{nome_arquivo}"
+    caminho_gold = f"bucket-gold/geral/{ano}/{mes}/{dia}/{nome_arquivo}"
 
     # verifica se ja existe na Gold
     try:
