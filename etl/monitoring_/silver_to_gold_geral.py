@@ -78,9 +78,9 @@ def salvar_gold(dados, caminho_silver):
     dia = partes[6]
     arquivo = partes[7].replace(".csv", ".json")
 
-    nome_arquivo = f"hospital_{hospital}_{mac}_{arquivo}"
+    nome_arquivo = f"{mac}_{arquivo}"
 
-    caminho_gold = f"bucket-gold/empresa_{empresa}/geral/{ano}/{mes}/{dia}/{nome_arquivo}"
+    caminho_gold = f"bucket-gold/geral/{ano}/{mes}/{dia}/{nome_arquivo}"
 
     # verifica se ja existe na Gold
     try:
