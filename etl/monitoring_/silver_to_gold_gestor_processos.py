@@ -247,9 +247,7 @@ def calcular_projecao(timestamps_minutos, uso_real_minutos, janela_horas):
         "timestamps_projecao": timestamps_proj,
         "projecao": [round(float(max(0, min(100, v))), 2) for v in proj],
         "faixa_inferior": [round(float(max(0, v - desvio)), 2) for v in proj],
-        "faixa_superior": [round(float(min(100, v + desvio))), 2] if False else [
-            round(float(min(100, v + desvio)), 2) for v in proj
-        ],
+        "faixa_superior": [round(float(min(100, v + desvio)), 2) for v in proj],
     }
 
 
