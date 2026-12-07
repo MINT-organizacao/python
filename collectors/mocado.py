@@ -12,7 +12,8 @@ NOME_BUCKET = os.getenv("NOME_BUCKET")
 ID_EMPRESA = 1
 
 # --- CONFIGURAÇÃO ---
-MAC_ALVO = "02:00:00:00:02:02"
+# MAC_ALVO = "02:00:00:00:02:02"
+MAC_ALVO = "02:00:00:00:02:01"
 DATA_SIMULACAO = datetime(2026, 12, 4)
 HORA_INICIO = 0
 HORA_FIM = 15
@@ -27,10 +28,10 @@ s3_client = boto3.client(
 
 PROCESSOS_VALIDOS = [
     "dicom_viewer.exe", "telemetria_srv.exe", "explorer.exe", "svchost.exe",
-    "system", "dwm.exe", "winlogon.exe", "antivirus_agent.exe", "pacs_sync.exe"
+    "system", "dwm.exe", "winlogon.exe", "antivirus_agent.exe", "pacs_sync.exe",
+    "dicom_render.exe", "orthanc_client.exe", "horus_viewer.exe", "worklist_agent.exe"
 ]
-PROCESSOS_CRITICOS = ["chrome.exe", "firefox.exe", "spotify.exe", "discord.exe", "steam.exe"]
-
+PROCESSOS_CRITICOS = ["chrome.exe", "firefox.exe", "utorrent.exe", "teamviewer.exe"]
 def buscar_dados_terminal(mac_address):
     """Busca empresa, hospital e componentes ativos do terminal no banco."""
     try:
@@ -116,14 +117,32 @@ def gerar_metricas(mac, data_hora, componentes):
         
     return pd.DataFrame([dados])
 
-def gerar_processos(mac, id_hospital, data_hora):
+def gerar_processos(mac, id_hospital, data_hora, valor_total_cpu, valor_total_ram):
     lista = []
     qtd = random.randint(4, 8)
     ativos = random.sample(PROCESSOS_VALIDOS, k=min(qtd, len(PROCESSOS_VALIDOS)))
     
-    if random.random() < 0.2:
+    # 5% de chance de aparecer um processo não autorizado
+    if random.random() < 0.05:
         ativos.append(random.choice(PROCESSOS_CRITICOS))
-        
+
+    # Define os pesos de cada processo para distribuir o total
+    pesos = {}
+    for nome in ativos:
+        if nome in ["dicom_viewer.exe", "dicom_render.exe", "orthanc_client.exe"]:
+            pesos[nome] = random.uniform(0.2, 0.4) # DICOM usa 20-40%
+        elif nome in ["chrome.exe", "firefox.exe"]:
+            pesos[nome] = random.uniform(0.05, 0.1) # Chrome usa 5-10%
+        elif nome in ["telemetria_srv.exe", "pacs_sync.exe"]:
+            pesos[nome] = random.uniform(0.05, 0.15) # Telemetria usa 5-15%
+        else:
+            pesos[nome] = random.uniform(0.01, 0.05) # Outros usam pouco
+            
+    # Normaliza os pesos para que a soma seja 1
+    soma_pesos = sum(pesos.values())
+    for nome in pesos:
+        pesos[nome] /= soma_pesos
+
     for i in range(5):
         horario = data_hora + timedelta(seconds=i * 2)
         for nome in ativos:
@@ -134,13 +153,15 @@ def gerar_processos(mac, id_hospital, data_hora):
                 
             if status in ["zombie", "stopped"]:
                 cpu = 0.0
-                mem = random.uniform(0.1, 5.0)
-            elif nome in PROCESSOS_CRITICOS:
-                cpu = random.uniform(85.0, 99.9)
-                mem = random.uniform(10.0, 90.0)
+                mem = 0.0
             else:
-                cpu = random.uniform(0.1, 15.0)
-                mem = random.uniform(1.0, 10.0)
+                # A CPU e RAM de cada processo é uma fração do total
+                cpu = valor_total_cpu * pesos[nome] * random.uniform(0.8, 1.2) # Variação de 20%
+                mem = valor_total_ram * pesos[nome] * random.uniform(0.8, 1.2)
+                
+            # Garante que não passe do limite máximo
+            cpu = min(100.0, max(0.0, cpu))
+            mem = min(100.0, max(0.0, mem))
                 
             lista.append({
                 "mac": mac, "horario": horario, "id_hospital": id_hospital,
@@ -151,12 +172,7 @@ def gerar_processos(mac, id_hospital, data_hora):
                 "status": status,
                 "memoria_usada_pct": f"{mem:.2f}%",
                 "cpu_usada_pct": f"{cpu:.2f}%",
-                "qtd_solicitacao_leitura": random.randint(0, 1000),
-                "qtd_solicitacao_escrita": random.randint(0, 1000),
-                "qtd_solicitacao_outros": random.randint(0, 100),
-                "bytes_leitura": random.randint(0, 1000000),
-                "bytes_escrita": random.randint(0, 1000000),
-                "bytes_outros": random.randint(0, 10000)
+                # ... resto dos campos ...
             })
     return pd.DataFrame(lista)
 
@@ -201,9 +217,11 @@ def iniciar_simulacao():
             nome_metrica = f"{id_empresa}-{MAC_ALVO.replace(':', '-')}-{timestamp_str}.csv"
             salvar_s3(df_metrica, prefixo_metrica, nome_metrica)
             total_metricas += 1
+            valor_cpu = df_metrica.iloc[0].get("cpu_usada_pct", 0)
+            valor_ram = df_metrica.iloc[0].get("memoria_usada_pct", 0)
 
             # --- PROCESSOS (1 arquivo a cada 5 minutos) ---
-            df_proc = gerar_processos(MAC_ALVO, id_hospital, data_hora)
+            df_proc = gerar_processos(MAC_ALVO, id_hospital, data_hora, valor_cpu, valor_ram)
             prefixo_proc = f"bucket-bronze/processos/{ano}/{mes}/{dia}"
             nome_proc = f"{id_empresa}-{MAC_ALVO.replace(':', '-')}-{timestamp_str}.csv"
             salvar_s3(df_proc, prefixo_proc, nome_proc)
