@@ -10,9 +10,6 @@ from io import StringIO
 import boto3
 import mysql.connector
 
-# ---------------------------------------------------------------------
-# CONFIGURACAO
-# ---------------------------------------------------------------------
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger(__name__)
@@ -48,9 +45,6 @@ logger.info(
 )
 
 
-# ---------------------------------------------------------------------
-# FUNCOES AUXILIARES
-# ---------------------------------------------------------------------
 
 def normalizar_mac(mac):
     """Remove separadores para comparar o MAC da Silver com o do MySQL."""
@@ -128,9 +122,6 @@ def bucket_por_minuto(data):
     return data.replace(second=0, microsecond=0)
 
 
-# ---------------------------------------------------------------------
-# MYSQL: CONFIGURACOES ATIVAS DOS TERMINAIS E COMPONENTES
-# ---------------------------------------------------------------------
 
 def buscar_configuracoes():
     logger.info("Tentando conectar ao MySQL")
@@ -209,9 +200,6 @@ def buscar_configuracoes():
     return terminais
 
 
-# ---------------------------------------------------------------------
-# S3 SILVER: CARREGA OS CSVs RECENTES
-# ---------------------------------------------------------------------
 
 def carregar_silver(terminais):
     logger.info("Iniciando leitura do S3")
@@ -324,9 +312,6 @@ def carregar_silver(terminais):
     return dados_por_mac
 
 
-# ---------------------------------------------------------------------
-# CALCULO: ULTIMAS 12 CAPTURAS POR MINUTO
-# ---------------------------------------------------------------------
 
 def montar_json_terminal(terminal, linhas):
     if not linhas:
@@ -364,9 +349,6 @@ def montar_json_terminal(terminal, linhas):
 
         capturas.sort(key=lambda item: item["horario"])
 
-        # -------------------------------------------------------------
-        # AGRUPAMENTO POR MINUTO
-        # -------------------------------------------------------------
 
         buckets = defaultdict(list)
 
@@ -389,9 +371,6 @@ def montar_json_terminal(terminal, linhas):
             ]
         )
 
-        # -------------------------------------------------------------
-        # SELECAO DOS 12 MINUTOS MAIS RECENTES
-        # -------------------------------------------------------------
 
         buckets_ordenados = sorted(
             buckets.items()
@@ -413,10 +392,6 @@ def montar_json_terminal(terminal, linhas):
             horarios_grafico
         )
 
-        # -------------------------------------------------------------
-        # ESTATISTICAS DOS PONTOS DO GRAFICO
-        # -------------------------------------------------------------
-
         media = sum(valores_grafico) / len(valores_grafico)
         maior = max(valores_grafico)
         menor = min(valores_grafico)
@@ -426,9 +401,6 @@ def montar_json_terminal(terminal, linhas):
         # Ultima captura individual do componente.
         ultima = capturas[-1]
 
-        # -------------------------------------------------------------
-        # ALERTAS NAS CAPTURAS DOS MINUTOS SELECIONADOS
-        # -------------------------------------------------------------
 
         horarios_selecionados = {
             horario
@@ -447,9 +419,6 @@ def montar_json_terminal(terminal, linhas):
             if item["status"].strip().casefold() == "alerta"
         ]
 
-        # -------------------------------------------------------------
-        # INFORMACOES DO COMPONENTE
-        # -------------------------------------------------------------
 
         limite_max = configuracao["limite_max"]
         unidade = configuracao["unidade"] or ""
@@ -523,10 +492,6 @@ def montar_json_terminal(terminal, linhas):
     }
 
 
-# ---------------------------------------------------------------------
-# S3 GOLD: UM JSON POR TERMINAL
-# ---------------------------------------------------------------------
-
 def salvar_gold(terminal, resumo):
     chave = (
         f"{PREFIXO_GOLD.rstrip('/')}/"
@@ -552,9 +517,6 @@ def salvar_gold(terminal, resumo):
     )
 
 
-# ---------------------------------------------------------------------
-# HANDLER DA LAMBDA
-# ---------------------------------------------------------------------
 
 def lambda_handler(event, context):
     logger.info("Inicio do ETL Silver -> Gold")
