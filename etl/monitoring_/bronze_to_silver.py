@@ -16,12 +16,13 @@ s3 = boto3.client("s3")
 
 
 def conectar_banco():
+    porta = os.getenv("DB_PORT")
     conexao = mysql.connector.connect(
         host=os.getenv("DB_HOST"),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
         database=os.getenv("DB_DATABASE"),
-        port= os.getenv("DB_PORT")
+        port=int(porta) if porta else 3306
     )
 
     return conexao
@@ -29,18 +30,18 @@ def conectar_banco():
 
 
 
+
 def buscar_arquivos_bronze():
     arquivos = []
 
-    hoje = datetime.now().strftime("%Y/%m/%d")
-    prefixo_hoje = f"bucket-bronze/{hoje}/"
+    prefixo = "bucket-bronze/"
     
     resposta = s3.get_paginator("list_objects_v2")
 
     # procura os arquivos da Bronze
     for pagina in resposta.paginate(
         Bucket=NOME_BUCKET,
-        Prefix=prefixo_hoje
+        Prefix=prefixo
     ):
         for objeto in pagina.get("Contents", []):
             caminho = objeto["Key"]
@@ -51,6 +52,8 @@ def buscar_arquivos_bronze():
             arquivos.append(caminho)
 
     return arquivos
+
+
 
 
 
@@ -76,11 +79,10 @@ def tratar_dados(caminho_csv):
     df["horario"] = pd.to_datetime(df["horario"], errors="coerce") 
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce") 
 
-    # --- DEBUG ---
     print("QUANTIDADE DE NaNs EM 'valor':", df["valor"].isna().sum())
     print("QUANTIDADE DE NaNs EM 'horario':", df["horario"].isna().sum())
     print("TOTAL DE LINHAS APÓS MELT:", len(df))
-    # -------------
+
 
     df = df.dropna() 
     df = df.drop_duplicates() 
